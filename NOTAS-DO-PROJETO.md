@@ -1,7 +1,7 @@
 # Notas do projeto EddFinança (leia antes de mexer)
 
 Este arquivo existe para que qualquer computador ou sessão do Claude saiba em que pé o app está.
-**Sempre atualize este arquivo quando publicar algo.** Última atualização: 07/10/2026.
+**Sempre atualize este arquivo quando publicar algo.** Última atualização: 30/11/2026.
 
 ## O que é
 - App de finanças pessoais em **um único arquivo** `index.html` (React 18 + Babel no navegador, Tailwind e Lucide por CDN).
@@ -29,6 +29,12 @@ Este arquivo existe para que qualquer computador ou sessão do Claude saiba em q
 - Ele não é programador: explique em português simples.
 
 ## Histórico recente
+- **30/11:** pedido do Eduardo: **recibos do gerador de orçamento da EDD Cortinas** (eddcortinas.com.br/orcamento.html, repositório `eddcortinas/eddcortinas.github.io`) entram no app. Ele escolheu o jeito sem servidor: um botão no gerador.
+  - No gerador, aba Financeiro do painel (só o administrador), o botão **Enviar ao EddFinança** abre este app em outra aba com um pacote no endereço: `#gerador-edd=` + base64url de um JSON `{ app: "gerador-edd", v: 1, em, de, docs: [{ id, n, tp, c, tel, v, s, dt, pv, r: [{ id, p, v, d, f }], falta }] }`. Vão os recibos dos últimos 90 dias (`de`) e o que falta receber de cada pedido. Nada passa por servidor.
+  - O app tira o pacote do endereço (fica na aba em `sessionStorage`, chave `@finapp_pacoteEdd`, até importar) e mostra o cartão **Recibos do gerador da EDD** com o resumo. Com **Importar**, os lançamentos ficam iguais aos do gerador: cada recibo vira receita em Vendas; o que falta receber vira conta em **Quem me deve** (`aConfirmar: true`, `devedor`, `telefone`), na data da previsão de entrega (ou na data do pedido).
+  - Cada lançamento guarda `eddId` (`<documento>:<recibo>` ou `<documento>:falta`). Enviar de novo atualiza em vez de duplicar; recibo tirado no gerador sai; conta quitada sai. Recibos do gerador com data antes de `de` ficam como estão. Funções: `lerPacoteEdd`, `lancamentosEdd`, `planoEdd`, `importarPacoteEdd`.
+  - Contas do gerador não têm Recebi nem Recebi parte: têm **Quitar no gerador**, que abre `orcamento.html#doc=<id>` já no recibo do que falta. Apagar um lançamento do gerador avisa que ele volta no próximo envio. Na gestão compartilhada, quem é convidado não tira lançamentos (as regras não deixam).
+  - Teste: `node testes/gerador-edd.cjs <index.html sem FIREBASE_CONFIG>` (mesmas bibliotecas dos outros testes).
 - **06/10:** pedido do Eduardo: aba **Quem me deve** e botão de confirmação de recebimento/pagamento.
   - Lançamentos ganharam o campo `aConfirmar`: `true` = ainda não conta no saldo; `false` = confirmado; `undefined` = lançamento antigo, que conta pela data.
   - Ficam `aConfirmar: true`: todo lançamento novo com data futura (formulário, parcelas, repetições, lançamento rápido) e as contas fixas geradas para o mês atual (salário, aluguel). Os ligados a metas ficam de fora.
