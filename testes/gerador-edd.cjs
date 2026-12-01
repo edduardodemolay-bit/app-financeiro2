@@ -1,6 +1,7 @@
 // Testa os recibos do gerador de orçamentos (o da EDD Cortinas e os dos sistemas das outras lojas): pacote no
-// endereço (#gerador-edd=...), Importar, "Quitar no gerador" em Quem me deve (volta ao gerador que mandou),
-// enviar de novo sem duplicar, quitação, link estragado e o aviso na tela de login.
+// endereço (#gerador-edd=...), Importar, "Quitar no gerador" e "Registrar entrada" em Quem me deve (voltam ao
+// gerador que mandou), entrada e o que falta na descrição, taxa da máquina no cartão de crédito, enviar de novo
+// sem duplicar, quitação, pacote de gerador antigo, link estragado e o aviso na tela de login.
 // Uso: node testes/gerador-edd.cjs <index.html sem FIREBASE_CONFIG>
 // (precisa de babel.js, react.js, scheduler.js e rtr.js nesta pasta, como os outros testes)
 const fs = require('fs'), vm = require('vm'), path = require('path');
@@ -26,8 +27,10 @@ const pacote = {
   // Sistema de outra loja: o nome aparece no cartão e o "Quitar no gerador" volta para lá (sem o ? e o #)
   nome: 'Luxo Decor', g: 'https://luxodecor.com.br/orcamento.html?x=1#y',
   docs: [
-    { id: A, n: '1240', tp: 'Pedido', c: 'Ana Souza', tel: '85999990000', v: 1000, s: 'Em produção', dt: '2026-11-27', pv: '2026-12-10', r: [{ id: 'r1', p: 'entrada', v: 500, d: '2026-11-28', f: 'Pix' }], falta: 500 },
-    { id: B, n: '1241', tp: 'Pedido', c: 'Bruno Lima', tel: '', v: 2000, s: 'Instalado', dt: '2026-11-09', pv: '', r: [{ id: 'r2', p: 'entrada', v: 1000, d: '2026-11-10', f: 'Pix' }, { id: 'r3', p: 'restante', v: 1000, d: '2026-11-29', f: 'Cartão de crédito' }], falta: 0 },
+    // Entrada de 500 e falta 500: o pacote diz quanto já veio (rc) e quanto foi entrada (re)
+    { id: A, n: '1240', tp: 'Pedido', c: 'Ana Souza', tel: '85999990000', v: 1000, s: 'Em produção', dt: '2026-11-27', pv: '2026-12-10', r: [{ id: 'r1', p: 'entrada', v: 500, d: '2026-11-28', f: 'Pix' }], falta: 500, rc: 500, re: 500 },
+    // Quitação no cartão de crédito em 3x: 1000 do cliente, taxa de 6,09% (60,90), entram 939,10
+    { id: B, n: '1241', tp: 'Pedido', c: 'Bruno Lima', tel: '', v: 2000, s: 'Instalado', dt: '2026-11-09', pv: '', r: [{ id: 'r2', p: 'entrada', v: 1000, d: '2026-11-10', f: 'Pix' }, { id: 'r3', p: 'restante', v: 1000, d: '2026-11-29', f: 'Cartão de crédito', x: 3, t: 6.09, l: 939.1 }], falta: 0 },
     { id: G, n: '1250', tp: 'Pedido', c: 'Gustavo Nunes', tel: '85988887777', v: 3000, s: 'Aprovado', dt: '2026-11-30', pv: '', r: [], falta: 3000 },
     // Formato errado: fica de fora
     { id: 'id ruim!', n: '1', tp: 'Pedido', c: 'X', r: [{ id: 'rx', p: 'total', v: 10, d: '2026-11-30' }], falta: 0 },
@@ -53,7 +56,7 @@ ctx.confirm = (m) => { perguntas.push(m); return false; };
 ctx.IS_REACT_ACT_ENVIRONMENT = true;
 vm.createContext(ctx);
 for (const f of ['babel.js', 'react.js', 'scheduler.js', 'rtr.js']) vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), ctx);
-vm.runInContext(ctx.Babel.transform(src.replace(/const container = document[\s\S]*$/, ''), { presets: ['react'] }).code + '\n;Object.assign(globalThis, { App, TelaLogin, esperandoLoginEdd, lerPacoteEdd, linkGeradorEdd, tituloPacoteEdd });', ctx);
+vm.runInContext(ctx.Babel.transform(src.replace(/const container = document[\s\S]*$/, ''), { presets: ['react'] }).code + '\n;Object.assign(globalThis, { App, TelaLogin, esperandoLoginEdd, lerPacoteEdd, linkGeradorEdd, tituloPacoteEdd, lancamentosEdd });', ctx);
 const TR = ctx.ReactTestRenderer;
 const act = (fn) => TR.act(() => { fn(); });
 let root;
@@ -70,11 +73,14 @@ const lsTrans = () => JSON.parse(ctx.localStorage.getItem('@finapp_transacoes') 
 const por = (eddId) => lsTrans().find(t => t.eddId === eddId);
 const mudarEndereco = (hash) => { ctx.location.hash = hash; act(() => { (ouvintes.hashchange || []).forEach(f => f()); }); };
 const check = (cond, msg) => { console.log((cond ? 'OK   ' : 'FALHA') + ' - ' + msg); if (!cond) process.exitCode = 1; };
+const esp = (t) => String(t == null ? '' : t).replace(/\s+/g, ' ');
 
 // 1) O pacote chega pelo endereço
 check(ctx.location.hash === '', 'O endereço fica limpo depois de ler o pacote');
 check(!!ctx.sessionStorage.getItem('@finapp_pacoteEdd'), 'O pacote fica guardado na aba até importar');
-check(resumo() === 'Vai entrar nas suas finanças pessoais: 1 recibo novo (R$ 1.000,00), 2 valores a receber (R$ 3.500,00), 1 lançamento atualizado, 2 lançamentos tirados.', 'Resumo antes de importar (' + resumo() + ')');
+check(resumo() === 'Vai entrar nas suas finanças pessoais: 1 recibo novo (R$ 939,10), 2 valores a receber (R$ 3.500,00), 2 lançamentos atualizados, 2 lançamentos tirados.', 'Resumo antes de importar (' + resumo() + ')');
+const notaCartao = (() => { const c = cartao(); const p = c && c.findAll(n => n.type === 'p').find(x => textoEl(x.props.children).includes('Vendas')); return p ? esp(textoEl(p.props.children)) : ''; })();
+check(notaCartao.includes('os do cartão de crédito já sem a taxa da máquina (R$ 60,90 neste envio)') && notaCartao.includes('dizendo a entrada que já veio'), 'O cartão explica a taxa do cartão e a entrada (' + notaCartao + ')');
 check(lsTrans().length === existentes.length, 'Nada muda antes de tocar em Importar');
 const titulo = () => { const c = cartao(); const h = c && c.findAll(n => n.type === 'h3')[0]; return h ? textoEl(h.props.children).trim() : ''; };
 check(titulo() === 'Recibos do gerador da Luxo Decor', 'O cartão diz de qual loja veio (' + titulo() + ')');
@@ -88,12 +94,16 @@ check(!cartao(), 'O cartão some depois de importar');
 check(lsTrans().length === 7, 'Lançamentos depois de importar: ' + lsTrans().length + ' (esperado 7)');
 check(por(B + ':r2').amount === 1000, 'Recibo com valor diferente no gerador é atualizado');
 const r3 = por(B + ':r3');
-check(r3 && r3.type === 'receita' && r3.category === 'Vendas' && r3.date === '2026-11-29' && r3.autor === 'Gerador Luxo Decor' && r3.description === 'Pedido nº 1241 · Bruno Lima (quitação, Cartão de crédito)', 'Recibo novo vira receita em Vendas, na data do recibo');
+check(r3 && r3.type === 'receita' && r3.category === 'Vendas' && r3.date === '2026-11-29' && r3.autor === 'Gerador Luxo Decor', 'Recibo novo vira receita em Vendas, na data do recibo');
+check(r3 && r3.amount === 939.1 && esp(r3.description) === 'Pedido nº 1241 · Bruno Lima (quitação, Cartão de crédito 3x, taxa R$ 60,90)', 'Cartão de crédito: entra o valor sem a taxa da máquina, e a descrição diz parcelas e taxa (' + (r3 && r3.amount) + ' · ' + esp(r3 && r3.description) + ')');
+check(esp(por(A + ':r1').description) === 'Pedido nº 1240 · Ana Souza (entrada, Pix · falta R$ 500,00)' && por(A + ':r1').amount === 500, 'A entrada diz quanto ficou faltando (' + esp(por(A + ':r1').description) + ')');
 const fa = por(A + ':falta');
 check(fa && fa.aConfirmar === true && fa.devedor === 'Ana Souza' && fa.telefone === '85999990000' && fa.date === '2026-12-10' && fa.amount === 500, 'O que falta vira conta em Quem me deve, na previsão de entrega');
 check(fa && fa.eddGerador === 'https://luxodecor.com.br/orcamento.html', 'A conta guarda o endereço do gerador que mandou (' + (fa && fa.eddGerador) + ')');
+check(fa && esp(fa.description) === 'Pedido nº 1240 · entrada de R$ 500,00 · falta R$ 500,00' && fa.eddRecebido === 500, 'A conta a receber diz a entrada que veio e o que falta (' + esp(fa && fa.description) + ')');
 const fg = por(G + ':falta');
 check(fg && fg.amount === 3000 && fg.date === '2026-11-30', 'Pedido aprovado sem recibo entra inteiro, na data do pedido');
+check(fg && esp(fg.description) === 'Pedido nº 1250 · sem entrada · falta receber' && fg.eddRecebido === undefined, 'Pedido sem entrada diz que não teve entrada (' + esp(fg && fg.description) + ')');
 check(!por(C + ':r9') && !por(E + ':falta'), 'Recibo tirado no gerador e conta já quitada saem');
 check(!!por(D + ':r0'), 'Recibo de antes do período enviado fica como está');
 check(!lsTrans().some(t => /ruim/.test(String(t.eddId))), 'Item com formato errado fica de fora');
@@ -107,6 +117,10 @@ const links = root.root.findAll(n => n.type === 'a' && textoEl(n.props.children)
 check(links.length === 2 && links.every(a => a.props.href.startsWith('https://luxodecor.com.br/orcamento.html#doc=')) && links.some(a => a.props.href === 'https://luxodecor.com.br/orcamento.html#doc=' + A), 'Contas do gerador têm "Quitar no gerador", que abre o pedido no gerador da loja que mandou');
 check(links.every(a => String(a.props.title).includes('(luxodecor.com.br)')), 'O link mostra o site do gerador ao passar o mouse');
 check(!root.root.findAll(n => n.type === 'button').some(b => textoEl(b.props.children).includes('Recebi parte')), 'Contas do gerador não têm "Recebi parte"');
+const entradas = root.root.findAll(n => n.type === 'a' && textoEl(n.props.children).includes('Registrar entrada'));
+check(entradas.length === 1 && entradas[0].props.href === 'https://luxodecor.com.br/orcamento.html#entrada=' + G && String(entradas[0].props.title).includes('(luxodecor.com.br)'),
+  'Só o pedido sem entrada tem "Registrar entrada", que abre o recibo de entrada no gerador da loja (' + entradas.map(a => a.props.href).join(', ') + ')');
+check(esp(tela()).includes('Pedido nº 1240 · entrada de R$ 500,00 · falta R$ 500,00'), 'Quem me deve mostra a entrada e o que falta');
 
 // 4) Mandar de novo o mesmo pacote: nada duplica
 mudarEndereco('#gerador-edd=' + codificar(pacote));
@@ -119,9 +133,25 @@ const pacote2 = JSON.parse(JSON.stringify(pacote));
 pacote2.docs[0].r.push({ id: 'r4', p: 'restante', v: 500, d: '2026-11-30', f: 'Pix' });
 pacote2.docs[0].falta = 0;
 mudarEndereco('#gerador-edd=' + codificar(pacote2));
-check(resumo() === 'Vai entrar nas suas finanças pessoais: 1 recibo novo (R$ 500,00), 1 lançamento tirado.', 'Quitação: resumo (' + resumo() + ')');
+check(resumo() === 'Vai entrar nas suas finanças pessoais: 1 recibo novo (R$ 500,00), 1 lançamento atualizado, 1 lançamento tirado.', 'Quitação: resumo (' + resumo() + ')');
 act(() => botaoDoCartao('Importar').props.onClick());
 check(!por(A + ':falta') && por(A + ':r4') && por(A + ':r4').amount === 500, 'Depois da quitação, Ana sai de Quem me deve');
+check(esp(por(A + ':r1').description) === 'Pedido nº 1240 · Ana Souza (entrada, Pix)', 'Quitado: a entrada não fala mais do que falta');
+
+// 5b) Entrada no cartão e pacote de um gerador antigo (sem rc, re, x, t e l)
+const H = 'f0000000000000hh';
+const lanc = (docs) => ctx.lancamentosEdd(ctx.lerPacoteEdd(codificar({ app: 'gerador-edd', v: 1, em: '2026-11-30T18:00:00.000Z', de: '2026-11-01', docs })), '2026-11-30');
+const novoCartao = lanc([{ id: H, n: '1260', tp: 'Pedido', c: 'Helena', v: 2000, dt: '2026-11-30', r: [{ id: 'r7', p: 'entrada', v: 1000, d: '2026-11-30', f: 'Cartão de crédito', x: 2, t: 5.79, l: 942.1 }], falta: 1000, rc: 1000, re: 1000 }]);
+check(novoCartao.length === 2 && novoCartao[0].amount === 942.1 && esp(novoCartao[0].description) === 'Pedido nº 1260 · Helena (entrada, Cartão de crédito 2x, taxa R$ 57,90 · falta R$ 1.000,00)'
+  && esp(novoCartao[1].description) === 'Pedido nº 1260 · entrada de R$ 1.000,00 · falta R$ 1.000,00' && novoCartao[1].amount === 1000 && novoCartao[1].eddRecebido === 1000,
+  'Entrada no cartão 2x: entra 942,10, e a conta a receber diz a entrada cheia (' + novoCartao.map(t => t.amount + ' ' + esp(t.description)).join(' | ') + ')');
+const antigo = lanc([{ id: H, n: '1260', tp: 'Pedido', c: 'Helena', v: 2000, dt: '2026-11-30', r: [{ id: 'r7', p: 'entrada', v: 1000, d: '2026-11-30', f: 'Cartão de crédito' }], falta: 1000 }]);
+check(antigo[0].amount === 1000 && esp(antigo[1].description) === 'Pedido nº 1260 · entrada de R$ 1.000,00 · falta R$ 1.000,00' && antigo[1].eddRecebido === 1000,
+  'Pacote de gerador antigo: soma a entrada pelos recibos que vieram (' + antigo.map(t => t.amount + ' ' + esp(t.description)).join(' | ') + ')');
+const misto = lanc([{ id: H, n: '1260', tp: 'Pedido', c: 'Helena', v: 2000, dt: '2026-11-30', r: [], falta: 500, rc: 1500, re: 1000 }]);
+check(esp(misto[0].description) === 'Pedido nº 1260 · já recebeu R$ 1.500,00 · falta R$ 500,00', 'Entrada e outro pagamento: "já recebeu" (' + esp(misto[0].description) + ')');
+const taxaRuim = lanc([{ id: H, n: '1260', tp: 'Pedido', c: 'Helena', v: 2000, dt: '2026-11-30', r: [{ id: 'r8', p: 'total', v: 100, d: '2026-11-30', f: 'Pix', l: 900, x: 'muitas' }], falta: 0 }]);
+check(taxaRuim[0].amount === 100 && esp(taxaRuim[0].description) === 'Pedido nº 1260 · Helena (pagamento, Pix)', 'Líquido maior que o valor ou parcelas estranhas: ficam de fora (' + esp(taxaRuim[0].description) + ')');
 
 // 6) Link estragado
 mudarEndereco('#gerador-edd=bmFkYQ');
