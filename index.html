@@ -333,9 +333,12 @@
     // para o "Quitar no gerador" voltar ao sistema certo. Sem login, a tela de entrar avisa que há recibos
     // esperando. O app mostra um resumo e, quando a pessoa toca em Importar, deixa os lançamentos iguais aos
     // do gerador:
-    //  - cada recibo vira uma receita (categoria Vendas);
+    //  - cada recibo vira uma receita (categoria Vendas). No cartão de crédito, entra o que caiu no caixa:
+    //    o valor sem a taxa da máquina (o gerador manda parcelas, taxa e líquido), e a descrição diz a taxa;
     //  - o que falta receber de cada pedido vira uma conta "a confirmar" em Quem me deve, na data da
-    //    previsão de entrega. Ela sai sozinha quando o gerador mandar o recibo de quitação.
+    //    previsão de entrega, dizendo a entrada que já veio ("entrada de R$ 500,00 · falta R$ 500,00").
+    //    Sem entrada, Quem me deve mostra "Registrar entrada", que abre o pedido no gerador.
+    //    Ela sai sozinha quando o gerador mandar o recibo de quitação.
     // Cada lançamento guarda eddId ("<documento>:<recibo>" ou "<documento>:falta"): enviar de novo atualiza
     // em vez de duplicar. Recibos com data antes do período enviado (de) ficam como estão.
     // Gerador da EDD: vale quando o pacote não diz de qual gerador veio
@@ -377,37 +380,60 @@
         (Array.isArray(d.r) ? d.r : []).slice(0, 200).forEach(r => {
           if (!r || typeof r !== 'object' || !idEddValido(r.id) || recibosVistos.has(r.id) || !valorEdd(r.v) || !ehDataISO(r.d)) return;
           recibosVistos.add(r.id);
-          recibos.push({ id: r.id, parte: EDD_PARTES[r.p] ? r.p : 'total', valor: valorEdd(r.v), data: r.d, forma: textoEdd(r.f, 30) });
+          const valor = valorEdd(r.v);
+          // Cartão de crédito: parcelas (x) e o que entrou no caixa, sem a taxa da máquina (l). Sem l, o valor todo
+          const liquido = valorEdd(r.l) && valorEdd(r.l) <= valor ? valorEdd(r.l) : valor;
+          const parcelas = Number.isInteger(r.x) && r.x >= 1 && r.x <= 24 ? r.x : 0;
+          recibos.push({ id: r.id, parte: EDD_PARTES[r.p] ? r.p : 'total', valor, liquido, parcelas, data: r.d, forma: textoEdd(r.f, 30) });
         });
         const falta = valorEdd(d.falta);
         if (!recibos.length && !falta) return;
+        // Com saldo: quanto o pedido já recebeu (rc) e quanto disso foi entrada (re).
+        // Pacote de um gerador ainda sem essa versão (sem rc): soma os recibos que vieram nele
+        const somaRecibos = (l) => Math.round(l.reduce((t, r) => t + r.valor, 0) * 100) / 100;
+        const recebido = !falta ? 0 : d.rc !== undefined ? valorEdd(d.rc) : somaRecibos(recibos);
+        const entrada = Math.min(recebido, d.re !== undefined ? valorEdd(d.re) : somaRecibos(recibos.filter(r => r.parte === 'entrada')));
         docs.push({
           id: d.id, numero: textoEdd(d.n, 20), tipo: d.tp === 'Pedido' ? 'Pedido' : 'Orçamento',
           cliente: textoEdd(d.c, 60) || 'Cliente sem nome', telefone: String(d.tel || '').replace(/\D/g, '').slice(0, 13),
-          data: ehDataISO(d.dt) ? d.dt : '', previsao: ehDataISO(d.pv) ? d.pv : '', recibos, falta
+          data: ehDataISO(d.dt) ? d.dt : '', previsao: ehDataISO(d.pv) ? d.pv : '', recibos, falta, recebido, entrada
         });
       });
       return { de: p.de, em: textoEdd(p.em, 30), nome: textoEdd(p.nome, 40), gerador: linkGeradorEdd(p.g), docs };
     }
     // "Pedido nº 1240" (ou o número como está, se já vier com letras, como "PED-0012")
     const rotuloDocEdd = (d) => (/[A-Za-z]/.test(d.numero) ? d.numero : d.tipo + (d.numero ? ' nº ' + d.numero : ''));
+    // "entrada de R$ 500,00 · falta R$ 500,00", "já recebeu R$ 1.500,00 · falta R$ 500,00" ou "sem entrada · falta receber"
+    function textoFaltaEdd(d) {
+      if (!d.recebido) return 'sem entrada · falta receber';
+      return (d.entrada >= d.recebido ? 'entrada de ' : 'já recebeu ') + moedaEdd(d.recebido) + ' · falta ' + moedaEdd(d.falta);
+    }
     // Os lançamentos que o gerador manda ter (sem id, autor e categoria, que ficam como estão no app)
     function lancamentosEdd(pacote, hoje) {
       const lista = [];
       pacote.docs.forEach(d => {
-        d.recibos.forEach(r => lista.push({
-          eddId: d.id + ':' + r.id, type: 'receita', amount: r.valor, date: r.data,
-          description: rotuloDocEdd(d) + ' · ' + d.cliente + ' (' + EDD_PARTES[r.parte] + (r.forma ? ', ' + r.forma : '') + ')'
-        }));
+        d.recibos.forEach(r => {
+          // "(entrada, Cartão de crédito 3x, taxa R$ 30,45 · falta R$ 500,00)": entra o que caiu no caixa
+          const taxa = Math.round((r.valor - r.liquido) * 100) / 100;
+          const detalhes = [EDD_PARTES[r.parte]];
+          if (r.forma) detalhes.push(r.forma + (r.parcelas ? ' ' + r.parcelas + 'x' : ''));
+          if (taxa > 0) detalhes.push('taxa ' + moedaEdd(taxa));
+          lista.push({
+            eddId: d.id + ':' + r.id, type: 'receita', amount: r.liquido, date: r.data,
+            description: rotuloDocEdd(d) + ' · ' + d.cliente + ' (' + detalhes.join(', ') + (r.parte === 'entrada' && d.falta ? ' · falta ' + moedaEdd(d.falta) : '') + ')'
+          });
+        });
         if (d.falta) lista.push({
           eddId: d.id + ':falta', type: 'receita', amount: d.falta, date: d.previsao || d.data || hoje,
-          description: rotuloDocEdd(d) + ' · falta receber', aConfirmar: true, devedor: d.cliente, ...(d.telefone ? { telefone: d.telefone } : {}),
-          ...(pacote.gerador ? { eddGerador: pacote.gerador } : {})
+          description: rotuloDocEdd(d) + ' · ' + textoFaltaEdd(d), aConfirmar: true, devedor: d.cliente, ...(d.telefone ? { telefone: d.telefone } : {}),
+          ...(pacote.gerador ? { eddGerador: pacote.gerador } : {}),
+          // Quanto já veio (entrada e outros recibos): com isso, Quem me deve não oferece "Registrar entrada"
+          ...(d.recebido ? { eddRecebido: d.recebido } : {})
         });
       });
       return lista;
     }
-    const CAMPOS_EDD = ['amount', 'date', 'description', 'aConfirmar', 'devedor', 'telefone', 'eddGerador'];
+    const CAMPOS_EDD = ['amount', 'date', 'description', 'aConfirmar', 'devedor', 'telefone', 'eddGerador', 'eddRecebido'];
     const vazioSeNulo = (v) => (v == null ? '' : v);
     // Compara com o que já está no app: o que entra, o que muda e o que sai
     function planoEdd(transacoes, pacote, hoje) {
@@ -440,6 +466,8 @@
       if (plano.tirados.length) partes.push(conta(plano.tirados.length, 'lançamento tirado', 'lançamentos tirados'));
       return partes.join(', ');
     }
+    // Taxa da máquina de cartão somada nos recibos do pacote (0 se nenhum foi no cartão de crédito)
+    const taxaPacoteEdd = (pacote) => Math.round(pacote.docs.reduce((t, d) => t + d.recibos.reduce((u, r) => u + (r.valor - r.liquido), 0), 0) * 100) / 100;
     // "Recibos do gerador da Luxo Decor" (ou só "Recibos do gerador", se o pacote não diz o nome da loja)
     const tituloPacoteEdd = (pacote) => 'Recibos do gerador' + (pacote && pacote.nome ? ' da ' + pacote.nome : '');
     // Tela de login com recibos esperando: o que chegou, antes de saber o que já está na conta
@@ -2285,8 +2313,17 @@
       // O lançamento a confirmar passa a contar no saldo. Confirmado antes da data, fica com a data de hoje.
       // Conta a receber que veio do gerador: a baixa é o recibo de quitação, feito no gerador que mandou
       const ehFaltaEdd = (t) => !!(t && typeof t.eddId === 'string' && t.aConfirmar === true);
-      const avisoFaltaEdd = () => exibirNotificacao('Este valor vem do gerador de orçamentos. Faça o recibo de quitação lá e envie de novo para o EddFinança.');
+      const avisoFaltaEdd = () => exibirNotificacao('Este valor vem do gerador de orçamentos. Registre a entrada ou faça o recibo de quitação lá, e envie de novo para o EddFinança.');
       const geradorDaConta = (t) => linkGeradorEdd(t.eddGerador) || EDD_GERADOR;
+      // Link para o pedido no gerador: #doc= (recibo do que falta) ou #entrada= (recibo de entrada)
+      const linkPedidoEdd = (t, tipo) => geradorDaConta(t) + '#' + tipo + '=' + encodeURIComponent(t.eddId.split(':')[0]);
+      const estiloLinkEdd = (cor) => ({ display: 'inline-flex', alignItems: 'center', gap: '4px', border: '1px solid ' + cor, color: cor, borderRadius: '8px', padding: '5px 9px', fontWeight: '700', fontSize: '12px', textDecoration: 'none', whiteSpace: 'nowrap' });
+      // Quem me deve: pedido do gerador que ainda não teve entrada ganha "Registrar entrada"
+      const linkEntradaEdd = (t) => (ehFaltaEdd(t) && !(Number(t.eddRecebido) > 0) ? (
+        <a href={linkPedidoEdd(t, 'entrada')} target="_blank" rel="noopener noreferrer" title={'Abre o pedido no gerador (' + new URL(geradorDaConta(t)).host + ') para anotar a entrada que o cliente deu. Depois, envie de novo para o EddFinança.'} style={estiloLinkEdd('var(--accent-text)')}>
+          Registrar entrada
+        </a>
+      ) : null);
       function confirmarLancamento(t) {
         if (ehFaltaEdd(t)) { avisoFaltaEdd(); return; }
         if (!podeMexer(t)) { exibirNotificacao('Nesta gestão compartilhada, você só pode confirmar o que você mesmo lançou.'); return; }
@@ -2304,7 +2341,7 @@
         exibirNotificacao((entrada ? 'Recebido: ' : 'Pago: ') + formatarMoeda(t.amount) + (entrada ? ' entrou no saldo' : ' saiu do saldo'));
       }
       const botaoConfirmar = (t) => (ehFaltaEdd(t) ? (
-        <a href={geradorDaConta(t) + '#doc=' + encodeURIComponent(t.eddId.split(':')[0])} target="_blank" rel="noopener noreferrer" title={'Abre o pedido no gerador (' + new URL(geradorDaConta(t)).host + '). Faça lá o recibo de quitação e envie de novo para o EddFinança.'} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', border: '1px solid var(--c-amber)', color: 'var(--c-amber)', borderRadius: '8px', padding: '5px 9px', fontWeight: '700', fontSize: '12px', textDecoration: 'none', whiteSpace: 'nowrap' }}>
+        <a href={linkPedidoEdd(t, 'doc')} target="_blank" rel="noopener noreferrer" title={'Abre o pedido no gerador (' + new URL(geradorDaConta(t)).host + '). Faça lá o recibo de quitação e envie de novo para o EddFinança.'} style={estiloLinkEdd('var(--c-amber)')}>
           Quitar no gerador
         </a>
       ) : podeMexer(t) && (
@@ -2411,7 +2448,7 @@
         if (plano.tirados.length && !podeGerenciar) plano.tirados = [];
         const campos = (d) => {
           const c = { amount: d.amount, date: d.date, description: d.description };
-          if (d.aConfirmar) { c.aConfirmar = true; c.devedor = d.devedor; if (d.telefone) c.telefone = d.telefone; if (d.eddGerador) c.eddGerador = d.eddGerador; }
+          if (d.aConfirmar) { c.aConfirmar = true; c.devedor = d.devedor; if (d.telefone) c.telefone = d.telefone; if (d.eddGerador) c.eddGerador = d.eddGerador; if (d.eddRecebido) c.eddRecebido = d.eddRecebido; }
           return c;
         };
         const sair = new Set(plano.tirados.map(t => t.id));
@@ -2425,6 +2462,7 @@
             delete novo.confirmadoEm; delete novo.confirmadoPor; delete novo.dataPrevista;
             if (!d.telefone) delete novo.telefone;
             if (!d.eddGerador) delete novo.eddGerador;
+            if (!d.eddRecebido) delete novo.eddRecebido;
           }
           return novo;
         });
@@ -3284,7 +3322,7 @@
                     <p id="resumo-pacote-edd" style={{ margin: 0, fontSize: '14px', color: 'var(--text)' }}>
                       {nada ? 'Já está tudo igual ao gerador. Não há nada novo para importar.' : <React.Fragment>Vai entrar {destino}: <strong>{resumoPlanoEdd(plano)}</strong>.</React.Fragment>}
                     </p>
-                    {!nada && <p style={{ margin: '8px 0 0 0', fontSize: '12px', color: 'var(--text-muted)' }}>Os recibos entram como receita em Vendas. O que falta receber de cada pedido vai para Quem me deve e sai sozinho quando o recibo de quitação vier do gerador.{espacoAtivo ? '' : ' Para lançar numa gestão compartilhada, troque de gestão no menu antes de importar.'}</p>}
+                    {!nada && <p style={{ margin: '8px 0 0 0', fontSize: '12px', color: 'var(--text-muted)' }}>Os recibos entram como receita em Vendas{taxaPacoteEdd(pacoteEdd) > 0 ? ', e os do cartão de crédito já sem a taxa da máquina (' + moedaEdd(taxaPacoteEdd(pacoteEdd)) + ' neste envio)' : ''}. O que falta receber de cada pedido vai para Quem me deve, dizendo a entrada que já veio, e sai sozinho quando o recibo de quitação vier do gerador.{espacoAtivo ? '' : ' Para lançar numa gestão compartilhada, troque de gestão no menu antes de importar.'}</p>}
                     <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginTop: '14px' }}>
                       {!nada && <button onClick={importarPacoteEdd} disabled={esperando} style={{ ...estilos.buttonPrimary, ...(esperando ? { opacity: 0.6, cursor: 'wait' } : {}) }}><Check size={16} /> {esperando ? 'Sincronizando…' : 'Importar'}</button>}
                       <button onClick={descartarPacoteEdd} style={{ background: 'none', border: '1px solid var(--border-strong)', color: 'var(--text)', borderRadius: '12px', padding: '10px 16px', fontWeight: '600', fontSize: '14px', cursor: 'pointer' }}>{nada ? 'Fechar' : 'Agora não'}</button>
@@ -4146,6 +4184,7 @@
                                 </div>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                                   <strong style={{ fontSize: '15px', color: 'var(--text-strong)', whiteSpace: 'nowrap' }}>{formatarMoeda(t.amount)}</strong>
+                                  {linkEntradaEdd(t)}
                                   {botaoConfirmar(t)}
                                   {podeMexer(t) && !ehFaltaEdd(t) && <button onClick={() => { setParteAberta(parteAberta === t.id ? null : t.id); setValorParte(''); }} style={{ background: 'none', border: '1px solid var(--border-strong)', color: 'var(--text)', borderRadius: '8px', padding: '5px 9px', fontWeight: '600', fontSize: '12px', cursor: 'pointer', whiteSpace: 'nowrap' }}>Recebi parte</button>}
                                   {botoesItem(t)}
