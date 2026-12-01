@@ -1,7 +1,7 @@
 # Notas do projeto EddFinança (leia antes de mexer)
 
 Este arquivo existe para que qualquer computador ou sessão do Claude saiba em que pé o app está.
-**Sempre atualize este arquivo quando publicar algo.** Última atualização: 30/11/2026.
+**Sempre atualize este arquivo quando publicar algo.** Última atualização: 01/12/2026.
 
 ## O que é
 - App de finanças pessoais em **um único arquivo** `index.html` (React 18 + Babel no navegador, Tailwind e Lucide por CDN).
@@ -35,6 +35,9 @@ Este arquivo existe para que qualquer computador ou sessão do Claude saiba em q
   - Cada lançamento guarda `eddId` (`<documento>:<recibo>` ou `<documento>:falta`). Enviar de novo atualiza em vez de duplicar; recibo tirado no gerador sai; conta quitada sai. Recibos do gerador com data antes de `de` ficam como estão. Funções: `lerPacoteEdd`, `lancamentosEdd`, `planoEdd`, `importarPacoteEdd`.
   - Contas do gerador não têm Recebi nem Recebi parte: têm **Quitar no gerador**, que abre `orcamento.html#doc=<id>` já no recibo do que falta. Apagar um lançamento do gerador avisa que ele volta no próximo envio. Na gestão compartilhada, quem é convidado não tira lançamentos (as regras não deixam).
   - Teste: `node testes/gerador-edd.cjs <index.html sem FIREBASE_CONFIG>` (mesmas bibliotecas dos outros testes).
+- **01/12:** o Eduardo vai vender o site com sistema (gerador) para outras lojas, e cada cliente cria a própria conta no EddFinança (cadastro aberto, como antes). Para isso:
+  - O pacote ganhou `nome` (nome da loja, do `EMPRESA.nome` do gerador) e `g` (endereço do gerador que mandou). O cartão diz **Recibos do gerador da <loja>**; a conta a receber guarda `eddGerador` e o **Quitar no gerador** volta para o gerador daquela loja (só https, conferido de novo na hora de mostrar o link: `linkGeradorEdd`). Sem `g`, usa o da EDD. Os textos não falam mais "EDD" (selo **Gerador**, autor `Gerador <loja>`).
+  - Quem chega pelo botão sem estar com a conta aberta vê, na tela de login (entrar ou criar conta), o aviso **Recibos do gerador da <loja>: chegaram N recibos e M valores a receber** (`esperandoLoginEdd`). Depois de entrar, o cartão de importar aparece (o pacote fica na aba, mesmo com o login do Google por redirecionamento).
 - **06/10:** pedido do Eduardo: aba **Quem me deve** e botão de confirmação de recebimento/pagamento.
   - Lançamentos ganharam o campo `aConfirmar`: `true` = ainda não conta no saldo; `false` = confirmado; `undefined` = lançamento antigo, que conta pela data.
   - Ficam `aConfirmar: true`: todo lançamento novo com data futura (formulário, parcelas, repetições, lançamento rápido) e as contas fixas geradas para o mês atual (salário, aluguel). Os ligados a metas ficam de fora.

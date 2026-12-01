@@ -326,15 +326,19 @@
       } catch (e) {}
     }
 
-    // ===== RECIBOS DO GERADOR DA EDD CORTINAS =====
-    // O gerador de orçamento (eddcortinas.com.br) tem o botão "Enviar ao EddFinança": ele abre este app com
-    // os recibos e os valores a receber no endereço (#gerador-edd=...). O app mostra um resumo e, quando a
-    // pessoa toca em Importar, deixa os lançamentos iguais aos do gerador:
+    // ===== RECIBOS DO GERADOR DE ORÇAMENTOS =====
+    // O gerador de orçamento da EDD Cortinas (eddcortinas.com.br), e o dos sistemas que a EDD faz para outras
+    // lojas, tem o botão "Enviar ao EddFinança": ele abre este app com os recibos e os valores a receber no
+    // endereço (#gerador-edd=...). O pacote também traz o nome da loja (nome) e o endereço do gerador (g),
+    // para o "Quitar no gerador" voltar ao sistema certo. Sem login, a tela de entrar avisa que há recibos
+    // esperando. O app mostra um resumo e, quando a pessoa toca em Importar, deixa os lançamentos iguais aos
+    // do gerador:
     //  - cada recibo vira uma receita (categoria Vendas);
     //  - o que falta receber de cada pedido vira uma conta "a confirmar" em Quem me deve, na data da
     //    previsão de entrega. Ela sai sozinha quando o gerador mandar o recibo de quitação.
     // Cada lançamento guarda eddId ("<documento>:<recibo>" ou "<documento>:falta"): enviar de novo atualiza
     // em vez de duplicar. Recibos com data antes do período enviado (de) ficam como estão.
+    // Gerador da EDD: vale quando o pacote não diz de qual gerador veio
     const EDD_GERADOR = 'https://eddcortinas.com.br/orcamento.html';
     const CHAVE_PACOTE_EDD = '@finapp_pacoteEdd';
     const EDD_PARTES = { entrada: 'entrada', restante: 'quitação', total: 'pagamento' };
@@ -343,6 +347,16 @@
     const valorEdd = (v) => { const n = Math.round(Number(v) * 100) / 100; return isFinite(n) && n > 0 && n < 1e8 ? n : 0; };
     const idEddValido = (s) => typeof s === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(s);
     const moedaEdd = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    // Endereço do gerador que mandou o pacote: só https, sem usuário e senha, sem ? nem #.
+    // Conferido de novo na hora de mostrar o link (na gestão compartilhada, outra pessoa também grava).
+    function linkGeradorEdd(s) {
+      try {
+        const u = new URL(String(s || ''));
+        if (u.protocol !== 'https:' || u.username || u.password) return '';
+        const link = u.origin + u.pathname;
+        return link.length <= 300 ? link : '';
+      } catch (e) { return ''; }
+    }
 
     // Confere o que veio no endereço: só passa o formato do gerador, com textos e valores limitados
     function lerPacoteEdd(texto) {
@@ -373,7 +387,7 @@
           data: ehDataISO(d.dt) ? d.dt : '', previsao: ehDataISO(d.pv) ? d.pv : '', recibos, falta
         });
       });
-      return { de: p.de, em: textoEdd(p.em, 30), docs };
+      return { de: p.de, em: textoEdd(p.em, 30), nome: textoEdd(p.nome, 40), gerador: linkGeradorEdd(p.g), docs };
     }
     // "Pedido nº 1240" (ou o número como está, se já vier com letras, como "PED-0012")
     const rotuloDocEdd = (d) => (/[A-Za-z]/.test(d.numero) ? d.numero : d.tipo + (d.numero ? ' nº ' + d.numero : ''));
@@ -387,12 +401,13 @@
         }));
         if (d.falta) lista.push({
           eddId: d.id + ':falta', type: 'receita', amount: d.falta, date: d.previsao || d.data || hoje,
-          description: rotuloDocEdd(d) + ' · falta receber', aConfirmar: true, devedor: d.cliente, ...(d.telefone ? { telefone: d.telefone } : {})
+          description: rotuloDocEdd(d) + ' · falta receber', aConfirmar: true, devedor: d.cliente, ...(d.telefone ? { telefone: d.telefone } : {}),
+          ...(pacote.gerador ? { eddGerador: pacote.gerador } : {})
         });
       });
       return lista;
     }
-    const CAMPOS_EDD = ['amount', 'date', 'description', 'aConfirmar', 'devedor', 'telefone'];
+    const CAMPOS_EDD = ['amount', 'date', 'description', 'aConfirmar', 'devedor', 'telefone', 'eddGerador'];
     const vazioSeNulo = (v) => (v == null ? '' : v);
     // Compara com o que já está no app: o que entra, o que muda e o que sai
     function planoEdd(transacoes, pacote, hoje) {
@@ -424,6 +439,19 @@
       if (plano.alterados.length) partes.push(conta(plano.alterados.length, 'lançamento atualizado', 'lançamentos atualizados'));
       if (plano.tirados.length) partes.push(conta(plano.tirados.length, 'lançamento tirado', 'lançamentos tirados'));
       return partes.join(', ');
+    }
+    // "Recibos do gerador da Luxo Decor" (ou só "Recibos do gerador", se o pacote não diz o nome da loja)
+    const tituloPacoteEdd = (pacote) => 'Recibos do gerador' + (pacote && pacote.nome ? ' da ' + pacote.nome : '');
+    // Tela de login com recibos esperando: o que chegou, antes de saber o que já está na conta
+    function esperandoLoginEdd(pacote) {
+      const recibos = pacote.docs.reduce((n, d) => n + d.recibos.length, 0);
+      const aReceber = pacote.docs.filter(d => d.falta).length;
+      const conta = (n, um, varios) => n + ' ' + (n === 1 ? um : varios);
+      const partes = [];
+      if (recibos) partes.push(conta(recibos, 'recibo', 'recibos'));
+      if (aReceber) partes.push(conta(aReceber, 'valor a receber', 'valores a receber'));
+      const chegou = !partes.length ? '' : (recibos + aReceber === 1 ? 'Chegou ' : 'Chegaram ') + partes.join(' e ') + '. ';
+      return { titulo: tituloPacoteEdd(pacote), texto: chegou + 'Entre na sua conta, ou crie uma, para conferir e importar.' };
     }
     // Pacote no endereço (#gerador-edd=...): devolve o texto e limpa o endereço
     function tirarPacoteDoEndereco() {
@@ -1030,7 +1058,7 @@
       const meuUid = usuarioNuvem ? usuarioNuvem.uid : null;
       const avisoSoDono = () => exibirNotificacao('Nesta gestão compartilhada, só o dono pode apagar ou mudar isso.');
 
-      // ===== RECIBOS DO GERADOR DA EDD: pacote que chegou pelo endereço =====
+      // ===== RECIBOS DO GERADOR: pacote que chegou pelo endereço =====
       // Fica guardado na aba enquanto não for importado (o login pode recarregar a página)
       const pacoteEddRuimRef = useRef(false);
       const [pacoteEdd, setPacoteEdd] = useState(() => {
@@ -1049,7 +1077,7 @@
       });
       const descartarPacoteEdd = () => { try { sessionStorage.removeItem(CHAVE_PACOTE_EDD); } catch (e) {} setPacoteEdd(null); };
       useEffect(() => {
-        const avisoRuim = () => exibirNotificacao('O link do gerador da EDD veio incompleto. Toque de novo em "Enviar ao EddFinança" no gerador.');
+        const avisoRuim = () => exibirNotificacao('O link do gerador veio incompleto. Toque de novo em "Enviar ao EddFinança" no gerador.');
         if (pacoteEddRuimRef.current) setTimeout(avisoRuim, 800);
         // Link aberto numa aba onde o app já estava aberto
         const aoMudarEndereco = () => {
@@ -2241,7 +2269,7 @@
         const negativa = metaFicaNegativa(novasMetas);
         if (negativa) { exibirNotificacao(avisoMetaNegativa(negativa)); return; }
         const aviso = alvo && typeof alvo.eddId === 'string'
-          ? 'Este lançamento veio do gerador da EDD. Se apagar aqui, ele volta na próxima vez que você enviar pelo gerador. Para tirar de vez, use "Tirar" no recibo, lá no gerador.\n\nApagar mesmo assim?'
+          ? 'Este lançamento veio do gerador de orçamentos. Se apagar aqui, ele volta na próxima vez que você enviar pelo gerador. Para tirar de vez, use "Tirar" no recibo, lá no gerador.\n\nApagar mesmo assim?'
           : alvo && alvo.metaId ? 'Deseja excluir este lançamento? O valor também sai da meta.' : 'Deseja excluir este lançamento?';
         if (confirm(aviso)) {
           const novasTransacoes = transacoes.filter(t => t.id !== id);
@@ -2255,9 +2283,10 @@
       // ===== CONFIRMAR "RECEBI" / "PAGUEI" =====
       const podeMexer = (t) => podeGerenciar || (meuUid && t.autorUid === meuUid);
       // O lançamento a confirmar passa a contar no saldo. Confirmado antes da data, fica com a data de hoje.
-      // Conta a receber que veio do gerador da EDD: a baixa é o recibo de quitação, feito no gerador
+      // Conta a receber que veio do gerador: a baixa é o recibo de quitação, feito no gerador que mandou
       const ehFaltaEdd = (t) => !!(t && typeof t.eddId === 'string' && t.aConfirmar === true);
-      const avisoFaltaEdd = () => exibirNotificacao('Este valor vem do gerador da EDD. Faça o recibo de quitação lá e envie de novo para o EddFinança.');
+      const avisoFaltaEdd = () => exibirNotificacao('Este valor vem do gerador de orçamentos. Faça o recibo de quitação lá e envie de novo para o EddFinança.');
+      const geradorDaConta = (t) => linkGeradorEdd(t.eddGerador) || EDD_GERADOR;
       function confirmarLancamento(t) {
         if (ehFaltaEdd(t)) { avisoFaltaEdd(); return; }
         if (!podeMexer(t)) { exibirNotificacao('Nesta gestão compartilhada, você só pode confirmar o que você mesmo lançou.'); return; }
@@ -2275,7 +2304,7 @@
         exibirNotificacao((entrada ? 'Recebido: ' : 'Pago: ') + formatarMoeda(t.amount) + (entrada ? ' entrou no saldo' : ' saiu do saldo'));
       }
       const botaoConfirmar = (t) => (ehFaltaEdd(t) ? (
-        <a href={EDD_GERADOR + '#doc=' + encodeURIComponent(t.eddId.split(':')[0])} target="_blank" rel="noopener noreferrer" title="Abre o pedido no gerador da EDD. Faça lá o recibo de quitação e envie de novo para o EddFinança." style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', border: '1px solid var(--c-amber)', color: 'var(--c-amber)', borderRadius: '8px', padding: '5px 9px', fontWeight: '700', fontSize: '12px', textDecoration: 'none', whiteSpace: 'nowrap' }}>
+        <a href={geradorDaConta(t) + '#doc=' + encodeURIComponent(t.eddId.split(':')[0])} target="_blank" rel="noopener noreferrer" title={'Abre o pedido no gerador (' + new URL(geradorDaConta(t)).host + '). Faça lá o recibo de quitação e envie de novo para o EddFinança.'} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', border: '1px solid var(--c-amber)', color: 'var(--c-amber)', borderRadius: '8px', padding: '5px 9px', fontWeight: '700', fontSize: '12px', textDecoration: 'none', whiteSpace: 'nowrap' }}>
           Quitar no gerador
         </a>
       ) : podeMexer(t) && (
@@ -2305,10 +2334,10 @@
         if (t.aConfirmar === true) return <span style={{ fontSize: '10px', padding: '2px 8px', borderRadius: '6px', border: '1px dashed var(--c-amber)', color: 'var(--c-amber)', fontWeight: '700', textTransform: 'uppercase' }}>A confirmar</span>;
         return null;
       };
-      // Lançamento que veio do gerador da EDD ganha o selo "Gerador EDD"
+      // Lançamento que veio do gerador de orçamentos ganha o selo "Gerador"
       const seloPendente = (t) => (typeof t.eddId === 'string' ? (
         <React.Fragment>
-          <span title="Veio do gerador de orçamento da EDD Cortinas" style={{ fontSize: '10px', padding: '2px 8px', borderRadius: '6px', backgroundColor: 'rgba(var(--accent-rgb), 0.12)', color: 'var(--accent-text)', fontWeight: '700', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>Gerador EDD</span>
+          <span title="Veio do gerador de orçamentos (botão Enviar ao EddFinança)" style={{ fontSize: '10px', padding: '2px 8px', borderRadius: '6px', backgroundColor: 'rgba(var(--accent-rgb), 0.12)', color: 'var(--accent-text)', fontWeight: '700', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>Gerador</span>
           {seloPendenteBase(t)}
         </React.Fragment>
       ) : seloPendenteBase(t));
@@ -2367,7 +2396,7 @@
         exibirNotificacao('Recebido ' + formatarMoeda(v) + ' de ' + t.devedor + '. Falta ' + formatarMoeda(falta));
       }
 
-      // ===== IMPORTAR DO GERADOR DA EDD =====
+      // ===== IMPORTAR DO GERADOR =====
       // Deixa os lançamentos do gerador iguais ao pacote: entram os novos, mudam os alterados e saem os
       // recibos tirados no gerador e as contas a receber já quitadas
       function importarPacoteEdd() {
@@ -2375,19 +2404,19 @@
         const plano = planoEdd(transacoes, pacoteEdd, hoje);
         if (!plano.novos.length && !plano.alterados.length && !plano.tirados.length) {
           descartarPacoteEdd();
-          exibirNotificacao('Já estava tudo igual ao gerador da EDD');
+          exibirNotificacao('Já estava tudo igual ao gerador');
           return;
         }
         // Convidado da gestão compartilhada não apaga: o que sairia fica, e o dono importa depois
         if (plano.tirados.length && !podeGerenciar) plano.tirados = [];
         const campos = (d) => {
           const c = { amount: d.amount, date: d.date, description: d.description };
-          if (d.aConfirmar) { c.aConfirmar = true; c.devedor = d.devedor; if (d.telefone) c.telefone = d.telefone; }
+          if (d.aConfirmar) { c.aConfirmar = true; c.devedor = d.devedor; if (d.telefone) c.telefone = d.telefone; if (d.eddGerador) c.eddGerador = d.eddGerador; }
           return c;
         };
         const sair = new Set(plano.tirados.map(t => t.id));
         const mudar = new Map(plano.alterados.map(a => [a.t.id, a.d]));
-        const autoria = { autor: 'Gerador EDD', ...(meuUid ? { autorUid: meuUid } : {}) };
+        const autoria = { autor: 'Gerador' + (pacoteEdd.nome ? ' ' + pacoteEdd.nome : ''), ...(meuUid ? { autorUid: meuUid } : {}) };
         const atualizadas = transacoes.filter(t => !sair.has(t.id)).map(t => {
           const d = mudar.get(t.id);
           if (!d) return t;
@@ -2395,17 +2424,18 @@
           if (d.aConfirmar) {
             delete novo.confirmadoEm; delete novo.confirmadoPor; delete novo.dataPrevista;
             if (!d.telefone) delete novo.telefone;
+            if (!d.eddGerador) delete novo.eddGerador;
           }
           return novo;
         });
         const novos = plano.novos.map(d => ({ id: 'edd-' + d.eddId.replace(':', '-'), eddId: d.eddId, type: 'receita', category: 'Vendas', ...campos(d), ...autoria }));
         const novasTransacoes = ordenarPorData([...novos, ...atualizadas]);
         const resumo = resumoPlanoEdd(plano);
-        const hist = anotar('Importou do gerador EDD', resumo);
+        const hist = anotar('Importou do gerador' + (pacoteEdd.nome ? ' da ' + pacoteEdd.nome : ''), resumo);
         setTransacoes(novasTransacoes);
         salvarTudoNoDisco({ transacoes: novasTransacoes, historico: hist });
         descartarPacoteEdd();
-        exibirNotificacao('Gerador EDD: ' + resumo);
+        exibirNotificacao('Importado: ' + resumo);
       }
 
       // Abre o WhatsApp com uma mensagem educada de lembrete (sem número, a pessoa escolhe o contato)
@@ -2920,6 +2950,7 @@
             traduzir={traduzirErroLogin}
             aoTentarDeNovo={() => location.reload()}
             avisoExterno={avisoLogin}
+            recibosEsperando={pacoteEdd ? esperandoLoginEdd(pacoteEdd) : null}
           />
         );
       }
@@ -3249,7 +3280,7 @@
                 const destino = espacoAtivo ? 'na gestão compartilhada ' + espacoAtivo.nome : 'nas suas finanças pessoais';
                 return (
                   <section aria-labelledby="titulo-pacote-edd" style={{ ...estilos.card, marginBottom: isMobile ? '14px' : '20px', border: '1px solid rgba(var(--accent-rgb), 0.5)' }}>
-                    <h3 id="titulo-pacote-edd" style={{ fontSize: '16px', fontWeight: 'bold', color: 'var(--text-strong)', margin: '0 0 6px 0', display: 'flex', alignItems: 'center', gap: '8px' }}><Receipt size={18} color="var(--accent)" /> Recibos do gerador da EDD</h3>
+                    <h3 id="titulo-pacote-edd" style={{ fontSize: '16px', fontWeight: 'bold', color: 'var(--text-strong)', margin: '0 0 6px 0', display: 'flex', alignItems: 'center', gap: '8px' }}><Receipt size={18} color="var(--accent)" /> {tituloPacoteEdd(pacoteEdd)}</h3>
                     <p id="resumo-pacote-edd" style={{ margin: 0, fontSize: '14px', color: 'var(--text)' }}>
                       {nada ? 'Já está tudo igual ao gerador. Não há nada novo para importar.' : <React.Fragment>Vai entrar {destino}: <strong>{resumoPlanoEdd(plano)}</strong>.</React.Fragment>}
                     </p>
@@ -4478,7 +4509,7 @@
     }
 
     // ===== TELA DE ENTRADA (login obrigatório quando o Firebase está ligado) =====
-    function TelaLogin({ estado, aoGoogle, aoEntrar, aoCriar, aoEsqueci, traduzir, aoTentarDeNovo, avisoExterno }) {
+    function TelaLogin({ estado, aoGoogle, aoEntrar, aoCriar, aoEsqueci, traduzir, aoTentarDeNovo, avisoExterno, recibosEsperando }) {
       const [modo, setModo] = useState('entrar'); // 'entrar' | 'criar' | 'esqueci'
       const [nome, setNome] = useState('');
       const [idade, setIdade] = useState('');
@@ -4543,6 +4574,12 @@
               <p style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: '14px' }}>Abrindo…</p>
             ) : (
               <div style={{ backgroundColor: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '20px', padding: '22px', display: 'flex', flexDirection: 'column', gap: '14px', boxShadow: '0 20px 40px -20px rgba(0,0,0,0.35)' }}>
+                {recibosEsperando && (
+                  <div role="status" id="login-recibos-edd" style={{ display: 'flex', gap: '10px', alignItems: 'flex-start', backgroundColor: 'rgba(var(--accent-rgb), 0.10)', border: '1px solid rgba(var(--accent-rgb), 0.35)', borderRadius: '12px', padding: '12px 14px', fontSize: '13px', lineHeight: 1.45, color: 'var(--text)' }}>
+                    <Receipt size={18} color="var(--accent)" style={{ marginTop: '1px' }} />
+                    <span><strong style={{ display: 'block', color: 'var(--text-strong)', marginBottom: '2px' }}>{recibosEsperando.titulo}</strong>{recibosEsperando.texto}</span>
+                  </div>
+                )}
                 {estado === 'sem-internet' && (
                   <div role="alert" style={{ backgroundColor: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.4)', color: 'var(--c-amber)', borderRadius: '10px', padding: '10px 12px', fontSize: '13px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
                     <span>Sem internet. Conecte-se para entrar pela primeira vez neste aparelho.</span>
