@@ -1,5 +1,6 @@
-// Testa os recibos do gerador da EDD Cortinas: pacote no endereço (#gerador-edd=...), Importar,
-// "Quitar no gerador" em Quem me deve, enviar de novo sem duplicar, quitação e link estragado.
+// Testa os recibos do gerador de orçamentos (o da EDD Cortinas e os dos sistemas das outras lojas): pacote no
+// endereço (#gerador-edd=...), Importar, "Quitar no gerador" em Quem me deve (volta ao gerador que mandou),
+// enviar de novo sem duplicar, quitação, link estragado e o aviso na tela de login.
 // Uso: node testes/gerador-edd.cjs <index.html sem FIREBASE_CONFIG>
 // (precisa de babel.js, react.js, scheduler.js e rtr.js nesta pasta, como os outros testes)
 const fs = require('fs'), vm = require('vm'), path = require('path');
@@ -17,10 +18,13 @@ const existentes = [
   { id: 'edd-' + B + '-r2', eddId: B + ':r2', description: 'Pedido nº 1241 · Bruno Lima (entrada, Pix)', amount: 900, category: 'Vendas', type: 'receita', date: '2026-11-10', autor: 'Gerador EDD' },
   { id: 'edd-' + C + '-r9', eddId: C + ':r9', description: 'Pedido nº 1239 · Carla (entrada, Pix)', amount: 400, category: 'Vendas', type: 'receita', date: '2026-11-15', autor: 'Gerador EDD' },
   { id: 'edd-' + D + '-r0', eddId: D + ':r0', description: 'Pedido nº 1200 · Davi (entrada, Pix)', amount: 700, category: 'Vendas', type: 'receita', date: '2026-10-15', autor: 'Gerador EDD' },
-  { id: 'edd-' + E + '-falta', eddId: E + ':falta', description: 'Pedido nº 1235 · falta receber', amount: 600, category: 'Vendas', type: 'receita', date: '2026-11-25', aConfirmar: true, devedor: 'Eva', autor: 'Gerador EDD' },
+  // Endereço estragado de propósito (como se outra pessoa da gestão compartilhada tivesse gravado): não vira link
+  { id: 'edd-' + E + '-falta', eddId: E + ':falta', description: 'Pedido nº 1235 · falta receber', amount: 600, category: 'Vendas', type: 'receita', date: '2026-11-25', aConfirmar: true, devedor: 'Eva', autor: 'Gerador EDD', eddGerador: 'javascript:alert(1)' },
 ];
 const pacote = {
   app: 'gerador-edd', v: 1, em: '2026-11-30T18:00:00.000Z', de: '2026-11-01',
+  // Sistema de outra loja: o nome aparece no cartão e o "Quitar no gerador" volta para lá (sem o ? e o #)
+  nome: 'Luxo Decor', g: 'https://luxodecor.com.br/orcamento.html?x=1#y',
   docs: [
     { id: A, n: '1240', tp: 'Pedido', c: 'Ana Souza', tel: '85999990000', v: 1000, s: 'Em produção', dt: '2026-11-27', pv: '2026-12-10', r: [{ id: 'r1', p: 'entrada', v: 500, d: '2026-11-28', f: 'Pix' }], falta: 500 },
     { id: B, n: '1241', tp: 'Pedido', c: 'Bruno Lima', tel: '', v: 2000, s: 'Instalado', dt: '2026-11-09', pv: '', r: [{ id: 'r2', p: 'entrada', v: 1000, d: '2026-11-10', f: 'Pix' }, { id: 'r3', p: 'restante', v: 1000, d: '2026-11-29', f: 'Cartão de crédito' }], falta: 0 },
@@ -32,7 +36,7 @@ const pacote = {
 
 const memoria = (inicial) => ({ _d: { ...inicial }, getItem(k) { return this._d[k] ?? null; }, setItem(k, v) { this._d[k] = String(v); }, removeItem(k) { delete this._d[k]; } });
 const ouvintes = {};
-const ctx = { console, setTimeout, clearTimeout, setInterval, clearInterval, Date, Math, JSON, Number, String, Array, Object, Set, Map, Promise, isNaN, Blob: function () {}, URL: {}, MessageChannel, TextDecoder };
+const ctx = { console, setTimeout, clearTimeout, setInterval, clearInterval, Date, Math, JSON, Number, String, Array, Object, Set, Map, Promise, isNaN, Blob: function () {}, URL, MessageChannel, TextDecoder };
 ctx.navigator = { userAgent: 'node', platform: 'x', maxTouchPoints: 0 }; ctx.window = ctx; ctx.self = ctx; ctx.globalThis = ctx; ctx.innerWidth = 1300;
 ctx.addEventListener = (tipo, fn) => { (ouvintes[tipo] = ouvintes[tipo] || []).push(fn); };
 ctx.removeEventListener = (tipo, fn) => { ouvintes[tipo] = (ouvintes[tipo] || []).filter(f => f !== fn); };
@@ -49,7 +53,7 @@ ctx.confirm = (m) => { perguntas.push(m); return false; };
 ctx.IS_REACT_ACT_ENVIRONMENT = true;
 vm.createContext(ctx);
 for (const f of ['babel.js', 'react.js', 'scheduler.js', 'rtr.js']) vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), ctx);
-vm.runInContext(ctx.Babel.transform(src.replace(/const container = document[\s\S]*$/, ''), { presets: ['react'] }).code + '\n;globalThis.App = App;', ctx);
+vm.runInContext(ctx.Babel.transform(src.replace(/const container = document[\s\S]*$/, ''), { presets: ['react'] }).code + '\n;Object.assign(globalThis, { App, TelaLogin, esperandoLoginEdd, lerPacoteEdd, linkGeradorEdd, tituloPacoteEdd });', ctx);
 const TR = ctx.ReactTestRenderer;
 const act = (fn) => TR.act(() => { fn(); });
 let root;
@@ -72,6 +76,11 @@ check(ctx.location.hash === '', 'O endereço fica limpo depois de ler o pacote')
 check(!!ctx.sessionStorage.getItem('@finapp_pacoteEdd'), 'O pacote fica guardado na aba até importar');
 check(resumo() === 'Vai entrar nas suas finanças pessoais: 1 recibo novo (R$ 1.000,00), 2 valores a receber (R$ 3.500,00), 1 lançamento atualizado, 2 lançamentos tirados.', 'Resumo antes de importar (' + resumo() + ')');
 check(lsTrans().length === existentes.length, 'Nada muda antes de tocar em Importar');
+const titulo = () => { const c = cartao(); const h = c && c.findAll(n => n.type === 'h3')[0]; return h ? textoEl(h.props.children).trim() : ''; };
+check(titulo() === 'Recibos do gerador da Luxo Decor', 'O cartão diz de qual loja veio (' + titulo() + ')');
+clicar('Quem me deve');
+const linkE = root.root.findAll(n => n.type === 'a' && typeof n.props.href === 'string' && n.props.href.endsWith('#doc=' + E))[0];
+check(linkE && linkE.props.href === 'https://eddcortinas.com.br/orcamento.html#doc=' + E, 'Endereço de gerador estragado não vira link (usa o da EDD)');
 
 // 2) Importar
 act(() => botaoDoCartao('Importar').props.onClick());
@@ -79,9 +88,10 @@ check(!cartao(), 'O cartão some depois de importar');
 check(lsTrans().length === 7, 'Lançamentos depois de importar: ' + lsTrans().length + ' (esperado 7)');
 check(por(B + ':r2').amount === 1000, 'Recibo com valor diferente no gerador é atualizado');
 const r3 = por(B + ':r3');
-check(r3 && r3.type === 'receita' && r3.category === 'Vendas' && r3.date === '2026-11-29' && r3.autor === 'Gerador EDD' && r3.description === 'Pedido nº 1241 · Bruno Lima (quitação, Cartão de crédito)', 'Recibo novo vira receita em Vendas, na data do recibo');
+check(r3 && r3.type === 'receita' && r3.category === 'Vendas' && r3.date === '2026-11-29' && r3.autor === 'Gerador Luxo Decor' && r3.description === 'Pedido nº 1241 · Bruno Lima (quitação, Cartão de crédito)', 'Recibo novo vira receita em Vendas, na data do recibo');
 const fa = por(A + ':falta');
 check(fa && fa.aConfirmar === true && fa.devedor === 'Ana Souza' && fa.telefone === '85999990000' && fa.date === '2026-12-10' && fa.amount === 500, 'O que falta vira conta em Quem me deve, na previsão de entrega');
+check(fa && fa.eddGerador === 'https://luxodecor.com.br/orcamento.html', 'A conta guarda o endereço do gerador que mandou (' + (fa && fa.eddGerador) + ')');
 const fg = por(G + ':falta');
 check(fg && fg.amount === 3000 && fg.date === '2026-11-30', 'Pedido aprovado sem recibo entra inteiro, na data do pedido');
 check(!por(C + ':r9') && !por(E + ':falta'), 'Recibo tirado no gerador e conta já quitada saem');
@@ -89,12 +99,13 @@ check(!!por(D + ':r0'), 'Recibo de antes do período enviado fica como está');
 check(!lsTrans().some(t => /ruim/.test(String(t.eddId))), 'Item com formato errado fica de fora');
 check(lsTrans().some(t => t.id === 1), 'Lançamentos da pessoa continuam');
 check(!ctx.sessionStorage.getItem('@finapp_pacoteEdd'), 'O pacote sai da aba depois de importar');
-check(tela().includes('Gerador EDD: 1 recibo novo'), 'Aviso depois de importar');
+check(tela().includes('Importado: 1 recibo novo'), 'Aviso depois de importar');
 
 // 3) Quem me deve: conta do gerador se quita no gerador
 clicar('Quem me deve');
 const links = root.root.findAll(n => n.type === 'a' && textoEl(n.props.children).includes('Quitar no gerador'));
-check(links.length === 2 && links.some(a => a.props.href === 'https://eddcortinas.com.br/orcamento.html#doc=' + A), 'Contas do gerador têm "Quitar no gerador", que abre o pedido no gerador');
+check(links.length === 2 && links.every(a => a.props.href.startsWith('https://luxodecor.com.br/orcamento.html#doc=')) && links.some(a => a.props.href === 'https://luxodecor.com.br/orcamento.html#doc=' + A), 'Contas do gerador têm "Quitar no gerador", que abre o pedido no gerador da loja que mandou');
+check(links.every(a => String(a.props.title).includes('(luxodecor.com.br)')), 'O link mostra o site do gerador ao passar o mouse');
 check(!root.root.findAll(n => n.type === 'button').some(b => textoEl(b.props.children).includes('Recebi parte')), 'Contas do gerador não têm "Recebi parte"');
 
 // 4) Mandar de novo o mesmo pacote: nada duplica
@@ -114,6 +125,24 @@ check(!por(A + ':falta') && por(A + ':r4') && por(A + ':r4').amount === 500, 'De
 
 // 6) Link estragado
 mudarEndereco('#gerador-edd=bmFkYQ');
-check(tela().includes('O link do gerador da EDD veio incompleto') && !cartao(), 'Link estragado mostra aviso e nenhum cartão');
+check(tela().includes('O link do gerador veio incompleto') && !cartao(), 'Link estragado mostra aviso e nenhum cartão');
 check(ctx.location.hash === '', 'Link estragado também sai do endereço');
+
+// 7) Endereço do gerador: só https, sem usuário e senha, sem ? nem #
+check(ctx.linkGeradorEdd('javascript:alert(1)') === '' && ctx.linkGeradorEdd('http://loja.com.br/orcamento.html') === '' && ctx.linkGeradorEdd('https://a:b@loja.com.br/x') === '' && ctx.linkGeradorEdd('') === '', 'Endereço de gerador que não é https fica de fora');
+check(ctx.linkGeradorEdd('https://loja.com.br/orcamento.html?a=1#doc=x') === 'https://loja.com.br/orcamento.html', 'Endereço de gerador fica sem ? e #');
+check(ctx.tituloPacoteEdd({ nome: '' }) === 'Recibos do gerador', 'Pacote sem nome da loja: "Recibos do gerador"');
+
+// 8) Tela de login com recibos esperando (quem ainda não entrou na conta)
+const esperando = ctx.esperandoLoginEdd(ctx.lerPacoteEdd(codificar(pacote)));
+let login;
+const nada = () => {};
+act(() => { login = TR.create(ctx.React.createElement(ctx.TelaLogin, { estado: 'fora', aoGoogle: nada, aoEntrar: nada, aoCriar: nada, aoEsqueci: nada, traduzir: () => '', aoTentarDeNovo: nada, avisoExterno: '', recibosEsperando: esperando })); });
+const caixa = login.root.findAll(n => n.props && n.props.id === 'login-recibos-edd')[0];
+const textoCaixa = caixa ? textoEl(caixa.props.children).replace(/\s+/g, ' ').trim() : '';
+check(textoCaixa === 'Recibos do gerador da Luxo DecorChegaram 3 recibos e 2 valores a receber. Entre na sua conta, ou crie uma, para conferir e importar.', 'Login avisa o que chegou do gerador (' + textoCaixa + ')');
+const um = ctx.esperandoLoginEdd({ nome: 'EDD Cortinas', docs: [{ recibos: [{}], falta: 0 }] });
+check(um.titulo === 'Recibos do gerador da EDD Cortinas' && um.texto.startsWith('Chegou 1 recibo. Entre'), 'Um recibo só: "Chegou 1 recibo"');
+act(() => { login.update(ctx.React.createElement(ctx.TelaLogin, { estado: 'fora', aoGoogle: nada, aoEntrar: nada, aoCriar: nada, aoEsqueci: nada, traduzir: () => '', aoTentarDeNovo: nada, avisoExterno: '', recibosEsperando: null })); });
+check(!login.root.findAll(n => n.props && n.props.id === 'login-recibos-edd').length, 'Sem recibos esperando, o login fica como sempre');
 process.exit(process.exitCode || 0);
