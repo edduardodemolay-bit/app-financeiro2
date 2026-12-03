@@ -52,6 +52,16 @@ Este arquivo existe para que qualquer computador ou sessão do Claude saiba em q
   - Desfazer (selo **desfazer** ou apagar a baixa no extrato) devolve o valor para Quem me deve. Na gestão compartilhada, só o dono desfaz ou apaga baixas (as regras não deixam o convidado apagar).
   - O gerador continua mostrando o pedido em **Falta receber** até alguém fazer o recibo lá: sem servidor, o EddFinança não consegue mexer no gerador.
   - Teste: `node testes/gerador-edd.cjs <index.html sem FIREBASE_CONFIG>` (seção 9 é a baixa).
+- **03/12 (noite):** pedido do Eduardo: **importar o extrato do banco (arquivo OFX)**.
+  - Botão **Importar extrato do banco (OFX)** no Extrato (embaixo dos filtros) e no menu, junto do backup. O arquivo é lido só no aparelho (`textoDoOfx`, `lerOfx`): OFX de conta corrente e de cartão, em SGML ou XML, UTF-8, Windows-1252 ou UTF-16. Valor com vírgula ou com ponto.
+  - Antes de entrar, a janela **Extrato do banco · <banco>** mostra cada lançamento com a categoria sugerida (`categoriaOfx`: palavras como Cielo, Enel, Uber, e a categoria de um lançamento importado antes com a mesma descrição). Dá para desmarcar e trocar a categoria. Nada muda até tocar em **Importar N**.
+  - Para não contar duas vezes (`montarExtratoOfx`):
+    - Cada lançamento importado guarda `ofxId` (código feito com banco, conta, FITID, data e valor; o número da conta não fica guardado). Importar o mesmo arquivo de novo deixa de fora o que já entrou.
+    - Agendado (`aConfirmar: true`) com o mesmo valor e a mesma direção, até 5 dias de diferença, fica **pago/recebido** na data do banco (`ofxConfirmou: true`), sem lançar outro. O **desfazer** solta o `ofxId`, e o lançamento do banco pode ser importado de novo.
+    - Lançamento já confirmado com o mesmo valor (até 3 dias) vem desmarcado, com o aviso "Parece já estar no app".
+    - Também vêm desmarcados, com o motivo escrito: pagamento da fatura no extrato do cartão, investimento (aplicação, resgate, CDB, RDB, poupança) e entrada que parece pagamento de um pedido do gerador (essa baixa se dá em Quem me deve, no **Recebi**). Pagamento de fatura no extrato da conta vem marcado, com um aviso.
+  - Entrada vira receita; saída vira despesa (contas fixas e Moradia) ou gasto. Os importados ganham o selo **Banco**. O histórico anota "Importou extrato do banco".
+  - Teste: `node testes/extrato-ofx.cjs <index.html sem FIREBASE_CONFIG>`.
 - **06/10:** pedido do Eduardo: aba **Quem me deve** e botão de confirmação de recebimento/pagamento.
   - Lançamentos ganharam o campo `aConfirmar`: `true` = ainda não conta no saldo; `false` = confirmado; `undefined` = lançamento antigo, que conta pela data.
   - Ficam `aConfirmar: true`: todo lançamento novo com data futura (formulário, parcelas, repetições, lançamento rápido) e as contas fixas geradas para o mês atual (salário, aluguel). Os ligados a metas ficam de fora.
