@@ -1,7 +1,7 @@
 # Notas do projeto EddFinança (leia antes de mexer)
 
 Este arquivo existe para que qualquer computador ou sessão do Claude saiba em que pé o app está.
-**Sempre atualize este arquivo quando publicar algo.** Última atualização: 01/12/2026.
+**Sempre atualize este arquivo quando publicar algo.** Última atualização: 03/12/2026.
 
 ## O que é
 - App de finanças pessoais em **um único arquivo** `index.html` (React 18 + Babel no navegador, Tailwind e Lucide por CDN).
@@ -44,6 +44,14 @@ Este arquivo existe para que qualquer computador ou sessão do Claude saiba em q
   - Pacote (continua `v: 1`, os campos novos são opcionais): recibo pode ter `x` (parcelas), `t` (taxa em %) e `l` (o que entrou no caixa, sem a taxa); pedido com saldo pode ter `rc` (quanto já recebeu) e `re` (quanto disso foi entrada). Pacote de gerador antigo (sem `rc`) soma os recibos que vieram.
   - Aqui: recibo no cartão entra com o valor **sem a taxa** (`amount` = `l`), e a descrição diz parcelas e taxa: `Pedido nº 1243 · Joana (entrada, Cartão de crédito 2x, taxa R$ 57,90 · falta R$ 2.000,00)`. A entrada de um pedido com saldo diz o que falta. A conta a receber diz a entrada: `Pedido nº 1243 · entrada de R$ 1.000,00 · falta R$ 2.000,00` (ou `já recebeu ...`, ou `sem entrada · falta receber`) e guarda `eddRecebido`.
   - Quem me deve: conta do gerador sem entrada ganha **Registrar entrada** (`orcamento.html#entrada=<id>`, abre o recibo de entrada com o cursor no valor), além do **Quitar no gerador** (`#doc=<id>`). O cartão de importar diz quanto foi de taxa do cartão no envio.
+- **03/12:** pedido do Eduardo: **dar baixa aqui** nos pedidos do gerador (antes a baixa só existia no gerador, como recibo, e o EddFinança não registrava o dinheiro que entrou).
+  - Quem me deve: as contas do gerador voltaram a ter **Recebi** e **Recebi parte** (saíram os links **Quitar no gerador** e **Registrar entrada**). Os dois abrem a janela **Recebi · Pedido nº X**: valor recebido, forma de pagamento e, no cartão de crédito, **Parcelas no cartão** com a taxa de cada uma. A janela faz a conta: `Taxa da máquina em 2x: R$ 57,90 (5,79%). Entra no saldo R$ 942,10. Fica faltando R$ 2.000,00 em Quem me deve.` Embaixo tem o link **Fazer o recibo no gerador** (PDF para o cliente).
+  - A tabela de taxas vem do gerador: o pacote ganhou `tx` (taxas de 1x a 10x, de `TAXAS_CARTAO`), guardada na conta a receber em `eddTaxas`. Pacote de gerador antigo (sem `tx`) não mostra as parcelas e avisa para enviar de novo.
+  - Baixa de **uma parte**: vira uma receita nova, já confirmada, com `eddBaixa` (id do pedido no gerador), `eddBruto` (valor cheio), `eddBaixaRc` (quanto o gerador dizia que já tinha recebido), `eddParte` (`entrada`, `parte`, `restante`, `total`), `eddForma`, `eddParcelas`, `eddTaxa`; o valor (`amount`) é o que entrou no caixa, sem a taxa. A conta em Quem me deve diminui. Baixa do **total** transforma a própria conta em receita confirmada e guarda a conta antiga em `eddPendente`, para o **desfazer** voltar como era.
+  - Quando o gerador manda de novo, `conciliarBaixasEdd` compara: se o pedido já está quitado lá, as baixas daqui saem (os recibos do gerador tomam o lugar); se não, o que o gerador recebeu a mais desde a baixa (`eddBaixaRc`) apaga as baixas mais antigas primeiro, e o resto das baixas continua descontando do que falta. O cartão de importar diz `N baixa daqui trocada pelo recibo do gerador`. Nada é contado duas vezes.
+  - Desfazer (selo **desfazer** ou apagar a baixa no extrato) devolve o valor para Quem me deve. Na gestão compartilhada, só o dono desfaz ou apaga baixas (as regras não deixam o convidado apagar).
+  - O gerador continua mostrando o pedido em **Falta receber** até alguém fazer o recibo lá: sem servidor, o EddFinança não consegue mexer no gerador.
+  - Teste: `node testes/gerador-edd.cjs <index.html sem FIREBASE_CONFIG>` (seção 9 é a baixa).
 - **06/10:** pedido do Eduardo: aba **Quem me deve** e botão de confirmação de recebimento/pagamento.
   - Lançamentos ganharam o campo `aConfirmar`: `true` = ainda não conta no saldo; `false` = confirmado; `undefined` = lançamento antigo, que conta pela data.
   - Ficam `aConfirmar: true`: todo lançamento novo com data futura (formulário, parcelas, repetições, lançamento rápido) e as contas fixas geradas para o mês atual (salário, aluguel). Os ligados a metas ficam de fora.
