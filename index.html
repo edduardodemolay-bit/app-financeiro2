@@ -172,6 +172,7 @@
     const ShieldIcon = createIcon('shield-check');
     const HandCoins = createIcon('hand-coins');
     const Check = createIcon('check');
+    const Landmark = createIcon('landmark');
     const MessageCircle = createIcon('message-circle');
 
     // Nome completo e idade preenchidos em "Criar conta", usados ao registrar o acesso da conta nova
@@ -917,6 +918,242 @@
       'Educação': 300,
       'Outros': 200
     };
+
+    // ===== EXTRATO DO BANCO (arquivo OFX) =====
+    // O OFX é o arquivo de extrato que os bancos deixam baixar (Nubank, Itaú, Bradesco, BB, Caixa, Inter...).
+    // Ele é lido aqui mesmo, no aparelho: o arquivo não vai para servidor nenhum. Há dois formatos:
+    //  - OFX 1 (SGML): cabeçalho "OFXHEADER:100" e tags de valor que não fecham (<TRNAMT>-50.00)
+    //  - OFX 2 (XML): "<?xml ...?><?OFX ...?>" e tudo fechado
+    // Cada lançamento importado guarda ofxId (conta + código do lançamento no banco, embaralhados num código
+    // curto, sem o número da conta): importar o mesmo arquivo de novo, ou um período que se sobrepõe, não
+    // duplica. O que parece já lançado à mão vem desmarcado; um agendado igual (a conta de luz esperando o
+    // "Paguei") fica pago, em vez de entrar outro lançamento.
+
+    // Bytes do arquivo -> texto. Muitos bancos gravam em Windows-1252 (o "CHARSET:1252" do cabeçalho), outros
+    // em UTF-8, e o cabeçalho nem sempre diz a verdade: tenta UTF-8 e, se não for, lê como Windows-1252.
+    function textoDoOfx(dados) {
+      const b = dados instanceof Uint8Array ? dados : new Uint8Array(dados);
+      if (b[0] === 0xFF && b[1] === 0xFE) return new TextDecoder('utf-16le').decode(b.subarray(2));
+      if (b[0] === 0xFE && b[1] === 0xFF) return new TextDecoder('utf-16be').decode(b.subarray(2));
+      try { return new TextDecoder('utf-8', { fatal: true }).decode(b).replace(/^﻿/, ''); }
+      catch (e) { return new TextDecoder('windows-1252').decode(b); }
+    }
+    const ENTIDADES_OFX = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+    const valorTagOfx = (v) => String(v || '')
+      .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => {
+        if (e[0] !== '#') return ENTIDADES_OFX[e.toLowerCase()] !== undefined ? ENTIDADES_OFX[e.toLowerCase()] : m;
+        const n = /^#x/i.test(e) ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+        return n > 0 && n < 0x110000 ? String.fromCodePoint(n) : '';
+      })
+      .replace(/\s+/g, ' ').trim();
+    // Valor de uma tag: vai até a próxima tag ou o fim da linha (no OFX 1 as tags de valor não fecham)
+    const tagOfx = (bloco, nome) => {
+      const m = new RegExp('<' + nome + '>\\s*([^<\\r\\n]*)', 'i').exec(bloco);
+      return m ? valorTagOfx(m[1]) : '';
+    };
+    // "20261130120000[-3:BRT]" -> "2026-11-30" (a data como o banco escreveu, sem mexer no fuso)
+    const dataOfx = (v) => {
+      const m = /^(\d{4})(\d{2})(\d{2})/.exec(String(v || '').trim());
+      if (!m || +m[2] < 1 || +m[2] > 12 || +m[3] < 1 || +m[3] > 31) return '';
+      return m[1] + '-' + m[2] + '-' + m[3];
+    };
+    // "-50.00", "-50,00", "1.234,56", "+200": o último ponto ou vírgula é o dos centavos
+    const valorOfx = (v) => {
+      const s = String(v || '').replace(/\s/g, '');
+      if (!/^[+-]?(\d|[.,]\d)[\d.,]*$/.test(s)) return NaN;
+      const i = Math.max(s.lastIndexOf('.'), s.lastIndexOf(','));
+      const n = Number(i < 0 ? s : s.slice(0, i).replace(/[.,]/g, '') + '.' + s.slice(i + 1));
+      return isFinite(n) ? Math.round(n * 100) / 100 : NaN;
+    };
+    // Texto todo em maiúsculas fica mais fácil de ler: "PIX ENVIADO JOAO DA SILVA" -> "Pix Enviado Joao da Silva"
+    const capitalizarOfx = (p) => (p === p.toUpperCase() && /\p{Lu}/u.test(p)
+      ? p.toLowerCase().replace(/(^|[\s(/*&-])(\p{L})/gu, (m, a, l) => a + l.toUpperCase()).replace(/ (D[aeo]s?|E|Em|N[ao]s?|Para|Por|Com)(?= )/g, (m) => m.toLowerCase())
+      : p);
+    const BANCOS_OFX = { 1: 'Banco do Brasil', 4: 'Banco do Nordeste', 33: 'Santander', 41: 'Banrisul', 70: 'BRB', 77: 'Inter', 104: 'Caixa', 197: 'Stone', 208: 'BTG Pactual', 212: 'Banco Original', 237: 'Bradesco', 260: 'Nubank', 290: 'PagBank', 323: 'Mercado Pago', 336: 'C6 Bank', 341: 'Itaú', 380: 'PicPay', 403: 'Cora', 422: 'Safra', 655: 'Neon', 748: 'Sicredi', 756: 'Sicoob' };
+    const nomeBancoOfx = (id, org, cartao) => {
+      const nome = (/^\d{1,4}$/.test(id) && BANCOS_OFX[Number(id)]) || capitalizarOfx(org) || 'Banco';
+      return cartao ? 'Cartão ' + nome : nome;
+    };
+    // Débito, tarifa, saque...: no banco que manda todos os valores positivos, é o tipo que diz o que saiu
+    const SAIDAS_OFX = ['DEBIT', 'PAYMENT', 'FEE', 'SRVCHG', 'ATM', 'POS', 'CHECK', 'DIRECTDEBIT', 'CASH'];
+
+    // Texto do arquivo -> { contas: [{ banco, bancoId, conta, cartao, de, ate, linhas: [{ data, valor, fitid, nome, memo, tipo }] }] }
+    // (valor negativo = saiu dinheiro). Devolve null se não for OFX.
+    function lerOfx(texto) {
+      const s = String(texto || '');
+      const ini = s.search(/<OFX>/i);
+      if (ini < 0) return null;
+      const corpo = s.slice(ini);
+      const fi = (corpo.match(/<FI>[\s\S]*?(?:<\/FI>|<\/SONRS>|$)/i) || [''])[0];
+      const org = tagOfx(fi, 'ORG'), fid = tagOfx(fi, 'FID');
+      // Um extrato por conta (STMTRS) ou por cartão de crédito (CCSTMTRS); um arquivo pode ter vários
+      let blocos = [...corpo.matchAll(/<(CC)?STMTRS>([\s\S]*?)<\/(?:CC)?STMTRS>/gi)].map(m => ({ cartao: !!m[1], txt: m[2] }));
+      if (!blocos.length) blocos = [{ cartao: /<CCSTMTRS>/i.test(corpo), txt: corpo }];
+      const contas = blocos.map(({ cartao, txt }) => {
+        const bancoId = tagOfx(txt, 'BANKID') || fid;
+        const lista = (txt.match(/<BANKTRANLIST>[\s\S]*?(?:<\/BANKTRANLIST>|$)/i) || [txt])[0];
+        const linhas = [...lista.matchAll(/<STMTTRN>([\s\S]*?)(?=<\/STMTTRN>|<STMTTRN>|<\/BANKTRANLIST>|$)/gi)].map(m => ({
+          tipo: tagOfx(m[1], 'TRNTYPE').toUpperCase(),
+          data: dataOfx(tagOfx(m[1], 'DTPOSTED') || tagOfx(m[1], 'DTUSER') || tagOfx(m[1], 'DTAVAIL')),
+          valor: valorOfx(tagOfx(m[1], 'TRNAMT')),
+          fitid: tagOfx(m[1], 'FITID'),
+          nome: tagOfx(m[1], 'NAME'),
+          memo: tagOfx(m[1], 'MEMO'),
+        })).filter(l => l.data && isFinite(l.valor) && l.valor !== 0);
+        // Tudo positivo: o tipo (DEBIT...) diz o que saiu. No cartão sem tipo, tudo é compra, menos o
+        // pagamento da fatura e o estorno
+        if (!linhas.some(l => l.valor < 0)) {
+          if (linhas.some(l => SAIDAS_OFX.includes(l.tipo))) linhas.forEach(l => { if (SAIDAS_OFX.includes(l.tipo)) l.valor = -l.valor; });
+          else if (cartao) linhas.forEach(l => { if (!/pagamento|pagto|pgto|estorno|credito/.test(semAcento(l.memo + ' ' + l.nome))) l.valor = -l.valor; });
+        }
+        const datas = linhas.map(l => l.data).sort();
+        return {
+          cartao, bancoId, conta: tagOfx(txt, 'ACCTID'), banco: nomeBancoOfx(bancoId, org, cartao),
+          de: dataOfx(tagOfx(lista, 'DTSTART')) || datas[0] || '',
+          ate: dataOfx(tagOfx(lista, 'DTEND')) || datas[datas.length - 1] || '',
+          linhas,
+        };
+      });
+      return { contas };
+    }
+
+    // Descrição do lançamento: o NAME e o MEMO do banco, sem CPF, agência, conta, data e hora repetidas
+    function descricaoOfx(nome, memo) {
+      const a = String(nome || '').trim(), b = String(memo || '').trim();
+      let d = !a ? b : !b ? a : semAcento(b).includes(semAcento(a)) ? b : semAcento(a).includes(semAcento(b)) ? a : a + ' - ' + b;
+      d = d.replace(/[•*x]{3}\.?\d{3}\.?\d{3}-?[•*x]{2}/gi, ' ')                                   // CPF escondido: •••.123.456-••
+        .replace(/\b\d{3}\.\d{3}\.\d{3}-\d{2}\b|\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/g, ' ')        // CPF e CNPJ
+        .replace(/\bag[eê]ncia:?\s*[\d-]+|\bconta:?\s*[\d-]+|\(\d{3,4}\)/gi, ' ')
+        .replace(/\b\d{2}\/\d{2}(\/\d{2,4})?\s+\d{2}:\d{2}(:\d{2})?\b|\b\d{2}\/\d{2}\/\d{2,4}\b|\b\d{2}:\d{2}(:\d{2})?\b/g, ' ');  // data e hora (a parcela 02/10 fica)
+      const partes = d.split(/\s[–-]\s/).map(p => p.replace(/^[\s–-]+|[\s–-]+$/g, '').replace(/\s+/g, ' ')).filter(Boolean);
+      // O banco do outro lado do Pix ("NU PAGAMENTOS - IP", "BCO BRADESCO S.A.") só ocupa espaço
+      const uteis = partes.filter((p, i) => i < 2 || !/^(ip|s\.?\/?a\.?)$|\b(pagamentos|banco|bco|bank|s\.a)\b/i.test(p));
+      return (uteis.map(capitalizarOfx).join(' - ') || 'Lançamento do banco').slice(0, 80);
+    }
+
+    // Nomes que aparecem no extrato (empresas, maquininhas, contas de casa) e a categoria de cada um
+    const PALAVRAS_EXTRATO = [
+      ['Vendas', ['cielo', 'redecard', 'getnet', 'stone', 'pagseguro', 'pagbank', 'sumup', 'safrapay', 'infinitepay', 'mercado pago', 'mercadopago', 'maquininha', 'venda', 'vendas']],
+      ['Salário', ['salario', 'proventos', 'folha de pagamento', 'remuneracao', 'holerite']],
+      ['Moradia', ['enel', 'coelce', 'cagece', 'neoenergia', 'coelba', 'celpe', 'cosern', 'equatorial', 'energisa', 'cemig', 'copel', 'light', 'sabesp', 'cedae', 'compesa', 'embasa', 'caesb', 'brisanet', 'claro', 'vivo', 'tim', 'net servicos', 'condominio', 'aluguel', 'energia', 'agua']],
+      ['Alimentação', ['supermercado', 'mercado', 'atacadao', 'assai', 'carrefour', 'pao de acucar', 'mateus', 'bompreco', 'ifood', 'rappi', 'ze delivery', 'padaria', 'restaurante', 'lanchonete', 'mcdonalds', 'burger king', 'subway', 'habibs', 'starbucks', 'acougue', 'hortifruti']],
+      ['Transporte', ['uber', '99app', '99pop', '99 tecnologia', 'cabify', 'indrive', 'posto', 'auto posto', 'shell', 'ipiranga', 'petrobras', 'combustivel', 'sem parar', 'conectcar', 'veloe', 'estacionamento', 'estapar', 'pedagio', 'detran']],
+      ['Saúde', ['drogasil', 'droga raia', 'raia', 'pague menos', 'drogaria', 'farmacia', 'panvel', 'unimed', 'hapvida', 'amil', 'smartfit', 'smart fit', 'academia', 'laboratorio', 'clinica', 'hospital', 'dentista', 'odonto']],
+      ['Educação', ['escola', 'colegio', 'faculdade', 'universidade', 'curso', 'udemy', 'alura', 'livraria']],
+      ['Lazer', ['netflix', 'spotify', 'amazon prime', 'prime video', 'disney', 'hbo', 'globoplay', 'deezer', 'youtube', 'steam', 'playstation', 'xbox', 'nintendo', 'cinema', 'cinemark', 'ingresso', 'sympla', 'airbnb', 'booking', 'hotel']],
+    ];
+    // Contas de todo mês (streaming, plano de saúde, academia, escola) entram como despesa fixa
+    const FIXAS_EXTRATO = ['netflix', 'spotify', 'amazon prime', 'disney', 'hbo', 'globoplay', 'deezer', 'youtube premium', 'unimed', 'hapvida', 'amil', 'smartfit', 'smart fit', 'academia', 'escola', 'colegio', 'faculdade', 'universidade', 'claro', 'vivo', 'tim', 'brisanet'];
+    // Categoria e tipo pelo texto do banco: primeiro as categorias pelo nome (inclusive as criadas pela pessoa),
+    // depois os nomes do extrato e as palavras do lançamento rápido
+    function categoriaOfx(descricao, entrada, catEntrada, catSaida) {
+      let t = ' ' + semAcento(descricao).replace(/[^a-z0-9]+/g, ' ') + ' ';
+      if (!entrada) t = t.replace(/ mercado ?(pago|livre) /g, ' ');   // pagou pelo Mercado Pago: não é supermercado
+      const lista = entrada ? catEntrada : catSaida;
+      const tem = (p) => contemPalavra(t, p);
+      let categoria = lista.find(c => c !== 'Outros' && tem(semAcento(c).replace(/[^a-z0-9]+/g, ' ').trim()));
+      if (!categoria) {
+        const achada = [...PALAVRAS_EXTRATO, ...PALAVRAS_CATEGORIA].find(([cat, palavras]) => lista.includes(cat) && palavras.some(p => !/^\d+$/.test(p) && tem(p)));
+        categoria = achada ? achada[0] : 'Outros';
+      }
+      const fixa = !entrada && (FIXAS_EXTRATO.some(tem) || PALAVRAS_DESPESA.some(tem));
+      return { categoria, fixa };
+    }
+    const tipoOfx = (l) => (l.entrada ? 'receita' : l.fixa || l.categoria === 'Moradia' ? 'despesa' : 'gasto');
+
+    // Código curto e estável a partir de um texto (cyrb53): o ofxId não guarda o número da conta
+    function codigoOfx(s) {
+      let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+      for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); }
+      h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+      h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+      return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+    }
+    const ddmmOfx = (d) => d.slice(8, 10) + '/' + d.slice(5, 7);
+
+    // Junta o arquivo com o que já está no app e devolve as linhas para conferir:
+    //  - já importado antes (mesmo ofxId): fica de fora e só conta no resumo
+    //  - agendado igual (mesmo valor e tipo, até 5 dias de diferença, esperando Recebi/Paguei): vem marcado, e
+    //    importar deixa o agendado pago (alvo), em vez de lançar outro
+    //  - parece já lançado (mesmo valor e tipo, até 3 dias; se veio de outro extrato, no mesmo dia): desmarcado
+    //  - pagamento da fatura no extrato do cartão, dinheiro guardado ou resgatado, e o que pode ser o
+    //    pagamento de um pedido do gerador (que tem baixa própria em Quem me deve): desmarcados, com o motivo
+    function montarExtratoOfx(ofx, transacoes, opcoes) {
+      const { catEntrada, catSaida, podeConfirmar = () => true } = opcoes || {};
+      const jaTem = new Set(), aprendidas = new Map(), porValor = new Map();
+      (transacoes || []).forEach(t => {
+        if (typeof t.ofxId === 'string') {
+          jaTem.add(t.ofxId);
+          // A categoria que a pessoa deixou num lançamento do banco vale para o próximo com o mesmo nome
+          if (!t.ofxConfirmou && !aprendidas.has(semAcento(t.description))) aprendidas.set(semAcento(t.description), t);
+        }
+        const k = Math.round(Math.abs(Number(t.amount)) * 100);
+        if (!k || !isFinite(k)) return;
+        if (!porValor.has(k)) porValor.set(k, []);
+        porValor.get(k).push(t);
+      });
+      const usados = new Set();
+      const dias = (a, b) => Math.round(Math.abs(new Date(a + 'T12:00:00') - new Date(b + 'T12:00:00')) / 86400000);
+      const linhas = [];
+      let jaImportados = 0, total = 0;
+      ofx.contas.forEach(c => {
+        const vezes = {};
+        c.linhas.forEach(l => {
+          total++;
+          // Banco que repete o FITID: a data, o valor e a ordem no arquivo separam um do outro
+          const base = [c.bancoId, c.conta, l.fitid, l.data, l.valor, l.fitid ? '' : l.memo + '|' + l.nome].join('|');
+          vezes[base] = (vezes[base] || 0) + 1;
+          const ofxId = codigoOfx(base + '|' + vezes[base]);
+          if (jaTem.has(ofxId)) { jaImportados++; return; }
+          const entrada = l.valor > 0, valor = Math.abs(l.valor), descricao = descricaoOfx(l.nome, l.memo);
+          const lista = entrada ? catEntrada : catSaida;
+          const visto = aprendidas.get(semAcento(descricao));
+          const palpite = categoriaOfx(descricao, entrada, catEntrada, catSaida);
+          const linha = { ofxId, data: l.data, valor, entrada, descricao, conta: c.banco, marcado: true, aviso: '', alvo: null, parecido: null, ...palpite };
+          if (visto && (visto.type === 'receita') === entrada && lista.includes(visto.category)) { linha.categoria = visto.category; linha.fixa = visto.type === 'despesa'; }
+          // Lançamentos do app com o mesmo valor e o mesmo tipo, do mais perto ao mais longe na data
+          const mesmos = (porValor.get(Math.round(valor * 100)) || []).filter(t => !usados.has(t.id) && (t.type === 'receita') === entrada);
+          const perto = (limite, filtro) => mesmos.filter(filtro).map(t => [t, dias(t.date, l.data)]).filter(([t, d]) => d <= limite).sort((x, y) => x[1] - y[1]).map(([t]) => t)[0] || null;
+          const texto = semAcento(descricao);
+          linha.alvo = perto(5, t => t.aConfirmar === true && typeof t.eddId !== 'string' && !t.metaMov && podeConfirmar(t));
+          if (!linha.alvo) linha.parecido = perto(3, t => t.aConfirmar !== true && (typeof t.ofxId !== 'string' || t.date === l.data));
+          const pedido = !linha.alvo && !linha.parecido && entrada ? perto(30, t => t.aConfirmar === true && typeof t.eddId === 'string') : null;
+          if (linha.alvo) {
+            usados.add(linha.alvo.id);
+            linha.aviso = 'Fica ' + (entrada ? 'recebido' : 'pago') + ' o agendado "' + linha.alvo.description + '" de ' + ddmmOfx(linha.alvo.date) + ', sem lançar outro.';
+          } else if (linha.parecido) {
+            usados.add(linha.parecido.id);
+            linha.marcado = false;
+            linha.aviso = 'Parece já estar no app: "' + linha.parecido.description + '" de ' + ddmmOfx(linha.parecido.date) + '. Por isso veio desmarcado.';
+          } else if (c.cartao && entrada && /pagamento|pagto|pgto/.test(texto)) {
+            linha.marcado = false;
+            linha.aviso = 'Pagamento da fatura: fica de fora para não contar duas vezes (as compras já estão aqui).';
+          } else if (/\b(aplicacao|aplic|resgate|rdb|cdb|lci|lca|poupanca|caixinha|cofrinho|porquinho|tesouro direto|dinheiro guardado|dinheiro resgatado)\b/.test(texto) && !/rendimento|juros|dividendo/.test(texto)) {
+            linha.marcado = false;
+            linha.aviso = 'Dinheiro guardado ou resgatado (investimento): não é ganho nem gasto, por isso veio desmarcado.';
+          } else if (pedido) {
+            usados.add(pedido.id);
+            linha.marcado = false;
+            linha.aviso = 'Pode ser o pagamento do ' + (pedido.eddRotulo || 'pedido do gerador') + (pedido.devedor ? ' (' + pedido.devedor + ')' : '') + '. Se for, dê baixa lá em Quem me deve, no Recebi, e deixe este desmarcado.';
+          } else if (!c.cartao && !entrada && /\bfatura\b/.test(texto)) {
+            linha.aviso = 'Fatura do cartão: se também importar o extrato do cartão, desmarque esta para não contar duas vezes.';
+          }
+          linhas.push(linha);
+        });
+      });
+      linhas.sort((x, y) => (x.data < y.data ? 1 : x.data > y.data ? -1 : 0));
+      const bancos = [...new Set(ofx.contas.map(c => c.banco))];
+      const de = ofx.contas.map(c => c.de).filter(Boolean).sort()[0] || '';
+      const ate = ofx.contas.map(c => c.ate).filter(Boolean).sort().pop() || '';
+      return { banco: bancos.join(' e '), varias: bancos.length > 1, de, ate, total, jaImportados, linhas };
+    }
+    // Quanto vai entrar com o que está marcado
+    function contasExtratoOfx(ex) {
+      const marcadas = ex.linhas.filter(l => l.marcado);
+      const novas = marcadas.filter(l => !l.alvo);
+      const soma = (lista) => Math.round(lista.reduce((s, l) => s + l.valor, 0) * 100) / 100;
+      return { marcadas: marcadas.length, novas: novas.length, entradas: soma(novas.filter(l => l.entrada)), saidas: soma(novas.filter(l => !l.entrada)), pagas: marcadas.length - novas.length };
+    }
 
     function App() {
       const [transacoes, setTransacoes] = useState([]);
@@ -2531,7 +2768,8 @@
         }
         if (!podeMexer(t)) { exibirNotificacao('Nesta gestão compartilhada, você só pode mexer no que você mesmo lançou.'); return; }
         if (!confirm('Desfazer a confirmação de "' + t.description + '" (' + formatarMoeda(t.amount) + ')? Ele sai do saldo e volta a esperar o ' + (t.type === 'receita' ? 'Recebi.' : 'Paguei.'))) return;
-        const novasTransacoes = ordenarPorData(transacoes.map(x => (x.id === t.id ? { ...x, aConfirmar: true, date: x.dataPrevista || x.date, dataPrevista: undefined, confirmadoEm: undefined, confirmadoPor: undefined } : x)));
+        // (Se foi o extrato do banco que confirmou, solta o lançamento do banco: ele pode ser importado de novo)
+        const novasTransacoes = ordenarPorData(transacoes.map(x => (x.id === t.id ? { ...x, aConfirmar: true, date: x.dataPrevista || x.date, dataPrevista: undefined, confirmadoEm: undefined, confirmadoPor: undefined, ...(x.ofxConfirmou ? { ofxId: undefined, ofxConfirmou: undefined } : {}) } : x)));
         const hist = anotar('Desfez confirmação', (t.devedor ? t.devedor + ' · ' : '') + t.description + ' · ' + formatarMoeda(t.amount));
         setTransacoes(novasTransacoes);
         salvarTudoNoDisco({ transacoes: novasTransacoes, historico: hist });
@@ -2549,10 +2787,11 @@
         if (t.aConfirmar === true) return <span style={{ fontSize: '10px', padding: '2px 8px', borderRadius: '6px', border: '1px dashed var(--c-amber)', color: 'var(--c-amber)', fontWeight: '700', textTransform: 'uppercase' }}>A confirmar</span>;
         return null;
       };
-      // Lançamento que veio do gerador de orçamentos ganha o selo "Gerador"
-      const seloPendente = (t) => (typeof t.eddId === 'string' ? (
+      // Lançamento que veio do gerador de orçamentos ganha o selo "Gerador"; o do extrato do banco, o selo "Banco"
+      const seloPendente = (t) => (typeof t.eddId === 'string' || typeof t.ofxId === 'string' ? (
         <React.Fragment>
-          <span title="Veio do gerador de orçamentos (botão Enviar ao EddFinança)" style={{ fontSize: '10px', padding: '2px 8px', borderRadius: '6px', backgroundColor: 'rgba(var(--accent-rgb), 0.12)', color: 'var(--accent-text)', fontWeight: '700', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>Gerador</span>
+          {typeof t.eddId === 'string' && <span title="Veio do gerador de orçamentos (botão Enviar ao EddFinança)" style={{ fontSize: '10px', padding: '2px 8px', borderRadius: '6px', backgroundColor: 'rgba(var(--accent-rgb), 0.12)', color: 'var(--accent-text)', fontWeight: '700', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>Gerador</span>}
+          {typeof t.ofxId === 'string' && <span title="Veio do extrato do banco (arquivo OFX)" style={{ fontSize: '10px', padding: '2px 8px', borderRadius: '6px', backgroundColor: 'rgba(14, 165, 233, 0.12)', color: 'var(--c-sky)', fontWeight: '700', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>Banco</span>}
           {seloPendenteBase(t)}
         </React.Fragment>
       ) : seloPendenteBase(t));
@@ -2661,6 +2900,58 @@
         salvarTudoNoDisco({ transacoes: novasTransacoes, historico: hist });
         descartarPacoteEdd();
         exibirNotificacao('Importado: ' + resumo);
+      }
+
+      // ===== EXTRATO DO BANCO (arquivo OFX) =====
+      // O arquivo é lido aqui, no aparelho. A janela mostra o que vai entrar; a pessoa desmarca o que não quer,
+      // troca categorias e importa. Agendado igual fica confirmado; o resto entra como lançamento novo.
+      const [extratoOfx, setExtratoOfx] = useState(null);
+      const entradaOfx = useRef(null);
+      const escolherOfx = () => { setMenuAberto(false); if (entradaOfx.current) entradaOfx.current.click(); };
+      async function abrirArquivoOfx(e) {
+        const arquivo = e.target.files && e.target.files[0];
+        e.target.value = '';
+        if (!arquivo) return;
+        let ofx = null;
+        try { ofx = lerOfx(textoDoOfx(await arquivo.arrayBuffer())); } catch (err) { ofx = null; }
+        if (!ofx) { exibirNotificacao('❌ Este arquivo não é um extrato OFX. No app ou no site do banco, procure Exportar extrato e escolha OFX.'); return; }
+        if (!ofx.contas.some(c => c.linhas.length)) { exibirNotificacao('O extrato não tem lançamentos nesse período.'); return; }
+        setExtratoOfx(montarExtratoOfx(ofx, transacoes, { catEntrada, catSaida, podeConfirmar: podeMexer }));
+      }
+      function importarExtratoOfx() {
+        const ex = extratoOfx;
+        const escolhidas = ex ? ex.linhas.filter(l => l.marcado) : [];
+        if (!escolhidas.length) return;
+        const autoria = { autor: nomeAutor, ...(meuUid ? { autorUid: meuUid } : {}) };
+        // Agendado igual: fica confirmado na data do banco, com a data combinada guardada para o "desfazer".
+        // (Se outro aparelho já confirmou nesse meio-tempo, não entra de novo.)
+        const confirmar = new Map(escolhidas.filter(l => l.alvo).map(l => [String(l.alvo.id), l]));
+        let confirmados = 0;
+        const atualizadas = transacoes.map(t => {
+          const l = confirmar.get(String(t.id));
+          if (!l || t.aConfirmar !== true) return t;
+          confirmados++;
+          return { ...t, aConfirmar: false, date: l.data, ...(l.data !== t.date ? { dataPrevista: t.date } : {}), confirmadoEm: l.data, confirmadoPor: nomeAutor, ofxId: l.ofxId, ofxConfirmou: true };
+        });
+        const usados = new Set(atualizadas.map(t => String(t.id)));
+        const novos = escolhidas.filter(l => !l.alvo).map(l => {
+          let id = 'ofx-' + l.ofxId;
+          if (usados.has(id)) id += '-' + Date.now().toString(36);
+          usados.add(id);
+          return marcarAConfirmar({ id, description: l.descricao, amount: l.valor, type: tipoOfx(l), category: l.categoria, date: l.data, ofxId: l.ofxId, ...autoria }, hoje);
+        });
+        setExtratoOfx(null);
+        if (!novos.length && !confirmados) { exibirNotificacao('Não havia nada novo para importar'); return; }
+        const somar = (lista) => lista.reduce((s, t) => s + t.amount, 0);
+        const resumo = [
+          novos.length ? (novos.length === 1 ? '1 lançamento' : novos.length + ' lançamentos') + ' (' + formatarMoeda(somar(novos.filter(t => t.type === 'receita'))) + ' de entradas, ' + formatarMoeda(somar(novos.filter(t => t.type !== 'receita'))) + ' de saídas)' : '',
+          confirmados ? (confirmados === 1 ? '1 agendado confirmado' : confirmados + ' agendados confirmados') : '',
+        ].filter(Boolean).join(' e ');
+        const novasTransacoes = ordenarPorData([...novos, ...atualizadas]);
+        const hist = anotar('Importou extrato do banco', ex.banco + ' · ' + resumo);
+        setTransacoes(novasTransacoes);
+        salvarTudoNoDisco({ transacoes: novasTransacoes, historico: hist });
+        exibirNotificacao('Extrato importado: ' + resumo);
       }
 
       // Abre o WhatsApp com uma mensagem educada de lembrete (sem número, a pessoa escolhe o contato)
@@ -3441,6 +3732,9 @@
                   <button onClick={exportarPlanilha} style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg)', color: 'var(--text)', fontWeight: '600', fontSize: '13px', cursor: 'pointer' }}>
                     📊 Exportar planilha (Excel)
                   </button>
+                  <button onClick={escolherOfx} style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg)', color: 'var(--text)', fontWeight: '600', fontSize: '13px', cursor: 'pointer' }}>
+                    🏦 Importar extrato do banco (OFX)
+                  </button>
                   {!espacoAtivo && <button onClick={() => { (temExemplos ? removerExemplos : carregarExemplos)(); setMenuAberto(false); }} style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px dashed var(--c-sky)', backgroundColor: 'var(--bg)', color: 'var(--c-sky)', fontWeight: '600', fontSize: '13px', cursor: 'pointer' }}>
                     {temExemplos ? '🧹 Remover dados de exemplo' : '✨ Carregar dados de exemplo'}
                   </button>}
@@ -3970,6 +4264,10 @@
                         <option value="todas">Todas as Categorias</option>
                         {[...new Set([...catEntrada, ...catSaida, 'Metas'])].map(c => <option key={c} value={c}>{c}</option>)}
                       </select>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px 16px', flexWrap: 'wrap', marginTop: '16px', paddingTop: '16px', borderTop: '1px solid var(--border)' }}>
+                      <span style={{ flex: '1 1 260px', fontSize: '13px', color: 'var(--text-muted)', lineHeight: 1.45 }}>Tem o extrato do banco? Baixe o arquivo OFX no app ou no site do banco e traga para cá. O que já está lançado fica de fora.</span>
+                      <button type="button" onClick={escolherOfx} style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '10px 14px', borderRadius: '10px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg)', color: 'var(--text)', fontWeight: '700', fontSize: '13px', cursor: 'pointer' }}><Landmark size={16} /> Importar extrato do banco (OFX)</button>
                     </div>
                   </div>
 
@@ -4598,6 +4896,70 @@
                   <p style={{ margin: '18px 0 0 0', paddingTop: '14px', borderTop: '1px solid var(--border)', fontSize: '12px', color: 'var(--text-muted)', lineHeight: 1.5 }}>
                     Quer o recibo em PDF para o cliente? <a href={linkRecibo} target="_blank" rel="noopener noreferrer" title={'Abre o pedido no gerador (' + new URL(geradorDaConta(t)).host + ')'} style={{ color: 'var(--accent-text)', fontWeight: '700' }}>Fazer o recibo no gerador</a>. Se fizer lá também, o recibo toma o lugar desta baixa quando você enviar de novo, sem contar duas vezes.
                   </p>
+                </div>
+              </div>
+            );
+          })()}
+
+          <input ref={entradaOfx} type="file" accept=".ofx,.qfx,application/x-ofx,application/vnd.intu.qfx,application/octet-stream" onChange={abrirArquivoOfx} style={{ display: 'none' }} aria-hidden="true" tabIndex={-1} />
+          {extratoOfx && (() => {
+            const ex = extratoOfx;
+            const c = contasExtratoOfx(ex);
+            const fechar = () => setExtratoOfx(null);
+            const mudarLinha = (i, campos) => setExtratoOfx(x => ({ ...x, linhas: x.linhas.map((l, j) => (j === i ? { ...l, ...campos } : l)) }));
+            const marcarTodas = (v) => setExtratoOfx(x => ({ ...x, linhas: x.linhas.map(l => ({ ...l, marcado: v })) }));
+            const plural = (n, um, varios) => n + ' ' + (n === 1 ? um : varios);
+            const periodo = ex.de && ex.ate ? (ex.de === ex.ate ? formatarDataBR(ex.de) : formatarDataBR(ex.de) + ' a ' + formatarDataBR(ex.ate)) : '';
+            const resumo = !ex.linhas.length ? 'Tudo deste arquivo já está no app. Não há nada novo para importar.'
+              : !c.marcadas ? 'Nada marcado. Marque o que quer importar.'
+              : [c.novas ? (c.novas === 1 ? 'Vai entrar 1 lançamento' : 'Vão entrar ' + c.novas + ' lançamentos') + ': ' + formatarMoeda(c.entradas) + ' de entradas e ' + formatarMoeda(c.saidas) + ' de saídas.' : '',
+                 c.pagas ? (c.pagas === 1 ? '1 agendado fica confirmado.' : c.pagas + ' agendados ficam confirmados.') : ''].filter(Boolean).join(' ');
+            const folga = isMobile ? 18 : 28;
+            const botaoTexto = { background: 'none', border: 'none', padding: 0, color: 'var(--accent-text)', fontSize: '12px', fontWeight: '700', textDecoration: 'underline', cursor: 'pointer' };
+            return (
+              <div style={estilos.modalOverlay} onKeyDown={e => { if (e.key === 'Escape') fechar(); }}>
+                <div role="dialog" aria-modal="true" aria-labelledby="titulo-extrato-ofx" style={{ ...estilos.modalContent, maxWidth: '720px', padding: folga + 'px ' + folga + 'px 0' }}>
+                  <h3 id="titulo-extrato-ofx" style={{ fontSize: '18px', fontWeight: 'bold', color: 'var(--text-strong)', margin: '0 0 4px 0', display: 'flex', alignItems: 'center', gap: '8px' }}><Landmark size={18} /> Extrato do banco · {ex.banco}</h3>
+                  <p style={{ fontSize: '13px', color: 'var(--text-muted)', margin: '0 0 12px 0' }}>{[periodo, plural(ex.total, 'lançamento no arquivo', 'lançamentos no arquivo'), ex.jaImportados ? plural(ex.jaImportados, 'já estava no app e ficou de fora', 'já estavam no app e ficaram de fora') : ''].filter(Boolean).join(' · ')}</p>
+                  <p id="resumo-extrato-ofx" style={{ fontSize: '14px', fontWeight: '700', color: 'var(--text)', margin: '0 0 4px 0', lineHeight: 1.45 }}>{resumo}</p>
+                  {ex.linhas.length > 0 && <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: '0 0 12px 0', lineHeight: 1.5 }}>Confira e desmarque o que não quiser. A categoria dá para trocar aqui ou depois, no extrato. O arquivo é lido só neste aparelho.</p>}
+                  {ex.linhas.length > 1 && (
+                    <div style={{ display: 'flex', gap: '16px', margin: '0 0 10px 0' }}>
+                      <button type="button" onClick={() => marcarTodas(true)} style={botaoTexto}>Marcar todos</button>
+                      <button type="button" onClick={() => marcarTodas(false)} style={botaoTexto}>Desmarcar todos</button>
+                    </div>
+                  )}
+                  <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    {ex.linhas.map((l, i) => {
+                      const cats = l.entrada ? catEntrada : catSaida;
+                      return (
+                        <li key={l.ofxId} style={{ border: '1px solid var(--border)', borderRadius: '12px', padding: '10px 12px', backgroundColor: l.marcado ? 'var(--bg)' : 'transparent' }}>
+                          <div style={{ display: 'flex', gap: '10px', alignItems: 'flex-start' }}>
+                            <input type="checkbox" checked={l.marcado} onChange={e => mudarLinha(i, { marcado: e.target.checked })} aria-label={'Importar ' + l.descricao} style={{ marginTop: '2px', width: '18px', height: '18px', flexShrink: 0, accentColor: 'var(--accent)', cursor: 'pointer' }} />
+                            <div style={{ flex: 1, minWidth: 0, opacity: l.marcado ? 1 : 0.65 }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '10px' }}>
+                                <span style={{ fontSize: '14px', fontWeight: '600', color: 'var(--text)', overflowWrap: 'anywhere' }}>{l.descricao}</span>
+                                <span style={{ fontSize: '14px', fontWeight: '700', whiteSpace: 'nowrap', color: l.entrada ? 'var(--accent-text)' : 'var(--danger-text)' }}>{(l.entrada ? '+ ' : '- ') + formatarMoeda(l.valor)}</span>
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginTop: '6px', fontSize: '12px', color: 'var(--text-muted)' }}>
+                                <span>{formatarDataBR(l.data) + (ex.varias ? ' · ' + l.conta : '')}</span>
+                                {!l.alvo && (
+                                  <select value={l.categoria} onChange={e => mudarLinha(i, { categoria: e.target.value })} disabled={!l.marcado} aria-label={'Categoria de ' + l.descricao} style={{ ...estilos.input, width: 'auto', maxWidth: '100%', padding: '4px 8px', fontSize: '12px', borderRadius: '8px' }}>
+                                    {(cats.includes(l.categoria) ? cats : [l.categoria, ...cats]).map(cat => <option key={cat} value={cat}>{cat}</option>)}
+                                  </select>
+                                )}
+                              </div>
+                              {l.aviso && <p style={{ margin: '6px 0 0 0', fontSize: '12px', lineHeight: 1.45, color: l.alvo ? 'var(--accent-text)' : 'var(--c-amber)' }}>{l.aviso}</p>}
+                            </div>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <div style={{ position: 'sticky', bottom: 0, display: 'flex', justifyContent: 'flex-end', gap: '12px', flexWrap: 'wrap', margin: '16px -' + folga + 'px 0', padding: '14px ' + folga + 'px', backgroundColor: 'var(--surface)', borderTop: '1px solid var(--border)' }}>
+                    <button type="button" onClick={fechar} style={{ backgroundColor: 'var(--border)', color: 'var(--text)', border: 'none', padding: '10px 16px', borderRadius: '10px', fontWeight: 'bold', cursor: 'pointer' }}>{ex.linhas.length ? 'Cancelar' : 'Fechar'}</button>
+                    {ex.linhas.length > 0 && <button type="button" onClick={importarExtratoOfx} disabled={!c.marcadas} style={{ ...estilos.buttonPrimary, ...(c.marcadas ? {} : { opacity: 0.5, cursor: 'not-allowed' }) }}><Check size={16} /> {c.marcadas ? 'Importar ' + c.marcadas : 'Importar'}</button>}
+                  </div>
                 </div>
               </div>
             );
