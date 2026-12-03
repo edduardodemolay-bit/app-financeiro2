@@ -330,15 +330,20 @@
     // O gerador de orçamento da EDD Cortinas (eddcortinas.com.br), e o dos sistemas que a EDD faz para outras
     // lojas, tem o botão "Enviar ao EddFinança": ele abre este app com os recibos e os valores a receber no
     // endereço (#gerador-edd=...). O pacote também traz o nome da loja (nome) e o endereço do gerador (g),
-    // para o "Quitar no gerador" voltar ao sistema certo. Sem login, a tela de entrar avisa que há recibos
+    // para os links do pedido (recibo em PDF) voltarem ao sistema certo. Sem login, a tela de entrar avisa que há recibos
     // esperando. O app mostra um resumo e, quando a pessoa toca em Importar, deixa os lançamentos iguais aos
     // do gerador:
     //  - cada recibo vira uma receita (categoria Vendas). No cartão de crédito, entra o que caiu no caixa:
     //    o valor sem a taxa da máquina (o gerador manda parcelas, taxa e líquido), e a descrição diz a taxa;
     //  - o que falta receber de cada pedido vira uma conta "a confirmar" em Quem me deve, na data da
     //    previsão de entrega, dizendo a entrada que já veio ("entrada de R$ 500,00 · falta R$ 500,00").
-    //    Sem entrada, Quem me deve mostra "Registrar entrada", que abre o pedido no gerador.
-    //    Ela sai sozinha quando o gerador mandar o recibo de quitação.
+    //    Ela sai sozinha quando o gerador mandar o recibo de quitação;
+    //  - a baixa também pode ser dada aqui: "Recebi" (ou "Recebi parte") em Quem me deve lança a receita na
+    //    hora, com a forma de pagamento e, no cartão de crédito, as parcelas e a taxa da máquina (as taxas vêm
+    //    no pacote, tx). A baixa guarda o pedido (eddBaixa), o valor cheio (eddBruto) e quanto o gerador já
+    //    tinha recebido na hora (eddBaixaRc). O gerador não sabe dela, então o que ele diz que falta diminui
+    //    aqui. Quando o recibo do mesmo pagamento chega do gerador (o recebido de lá passou do que era na hora
+    //    da baixa, ou o pedido veio quitado), ele toma o lugar da baixa, sem contar duas vezes.
     // Cada lançamento guarda eddId ("<documento>:<recibo>" ou "<documento>:falta"): enviar de novo atualiza
     // em vez de duplicar. Recibos com data antes do período enviado (de) ficam como estão.
     // Gerador da EDD: vale quando o pacote não diz de qual gerador veio
@@ -348,6 +353,10 @@
     const ehDataISO = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
     const textoEdd = (s, max) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim().slice(0, max);
     const valorEdd = (v) => { const n = Math.round(Number(v) * 100) / 100; return isFinite(n) && n > 0 && n < 1e8 ? n : 0; };
+    const centavosEdd = (v) => Math.round(Number(v) * 100) / 100;
+    // No cartão de crédito, o que entra no caixa depois da taxa da máquina (a mesma conta do gerador)
+    const liquidoEdd = (bruto, taxa) => centavosEdd(bruto - centavosEdd(bruto * (Number(taxa) || 0) / 100));
+    const textoTaxaEdd = (n) => Number(n).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '%';
     const idEddValido = (s) => typeof s === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(s);
     const moedaEdd = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
     // Endereço do gerador que mandou o pacote: só https, sem usuário e senha, sem ? nem #.
@@ -399,7 +408,10 @@
           data: ehDataISO(d.dt) ? d.dt : '', previsao: ehDataISO(d.pv) ? d.pv : '', recibos, falta, recebido, entrada
         });
       });
-      return { de: p.de, em: textoEdd(p.em, 30), nome: textoEdd(p.nome, 40), gerador: linkGeradorEdd(p.g), docs };
+      // Taxas da máquina do cartão de crédito em 1x, 2x, 3x... (em %), para a baixa daqui descontar a taxa
+      const tx = Array.isArray(p.tx) ? p.tx.slice(0, 24).map(Number) : [];
+      const taxas = tx.length && tx.every(t => isFinite(t) && t >= 0 && t < 100) ? tx.map(centavosEdd) : [];
+      return { de: p.de, em: textoEdd(p.em, 30), nome: textoEdd(p.nome, 40), gerador: linkGeradorEdd(p.g), taxas, docs };
     }
     // "Pedido nº 1240" (ou o número como está, se já vier com letras, como "PED-0012")
     const rotuloDocEdd = (d) => (/[A-Za-z]/.test(d.numero) ? d.numero : d.tipo + (d.numero ? ' nº ' + d.numero : ''));
@@ -408,10 +420,16 @@
       if (!d.recebido) return 'sem entrada · falta receber';
       return (d.entrada >= d.recebido ? 'entrada de ' : 'já recebeu ') + moedaEdd(d.recebido) + ' · falta ' + moedaEdd(d.falta);
     }
-    // Os lançamentos que o gerador manda ter (sem id, autor e categoria, que ficam como estão no app)
-    function lancamentosEdd(pacote, hoje) {
+    // Os lançamentos que o gerador manda ter (sem id, autor e categoria, que ficam como estão no app).
+    // locais: o que já teve baixa aqui e o gerador ainda não tem ({ <pedido>: { recebido, entrada } })
+    function lancamentosEdd(pacote, hoje, locais) {
       const lista = [];
+      const taxas = (pacote.taxas || []).join(',');
       pacote.docs.forEach(d => {
+        // Com as baixas daqui, falta menos e já recebeu mais
+        const aqui = (locais && locais[d.id]) || { recebido: 0, entrada: 0 };
+        const falta = Math.max(0, centavosEdd(d.falta - aqui.recebido));
+        const v = { ...d, falta, recebido: falta ? centavosEdd(d.recebido + aqui.recebido) : 0, entrada: falta ? centavosEdd(d.entrada + aqui.entrada) : 0 };
         d.recibos.forEach(r => {
           // "(entrada, Cartão de crédito 3x, taxa R$ 30,45 · falta R$ 500,00)": entra o que caiu no caixa
           const taxa = Math.round((r.valor - r.liquido) * 100) / 100;
@@ -420,24 +438,84 @@
           if (taxa > 0) detalhes.push('taxa ' + moedaEdd(taxa));
           lista.push({
             eddId: d.id + ':' + r.id, type: 'receita', amount: r.liquido, date: r.data,
-            description: rotuloDocEdd(d) + ' · ' + d.cliente + ' (' + detalhes.join(', ') + (r.parte === 'entrada' && d.falta ? ' · falta ' + moedaEdd(d.falta) : '') + ')'
+            description: rotuloDocEdd(d) + ' · ' + d.cliente + ' (' + detalhes.join(', ') + (r.parte === 'entrada' && v.falta ? ' · falta ' + moedaEdd(v.falta) : '') + ')'
           });
         });
-        if (d.falta) lista.push({
-          eddId: d.id + ':falta', type: 'receita', amount: d.falta, date: d.previsao || d.data || hoje,
-          description: rotuloDocEdd(d) + ' · ' + textoFaltaEdd(d), aConfirmar: true, devedor: d.cliente, ...(d.telefone ? { telefone: d.telefone } : {}),
+        if (v.falta) lista.push({
+          eddId: d.id + ':falta', type: 'receita', amount: v.falta, date: d.previsao || d.data || hoje,
+          description: rotuloDocEdd(d) + ' · ' + textoFaltaEdd(v), aConfirmar: true, devedor: d.cliente, ...(d.telefone ? { telefone: d.telefone } : {}),
           ...(pacote.gerador ? { eddGerador: pacote.gerador } : {}),
-          // Quanto já veio (entrada e outros recibos): com isso, Quem me deve não oferece "Registrar entrada"
-          ...(d.recebido ? { eddRecebido: d.recebido } : {})
+          // Para a baixa daqui: o nome do pedido, quanto já veio (e quanto disso foi entrada) e as taxas do cartão
+          eddRotulo: rotuloDocEdd(d),
+          ...(v.recebido ? { eddRecebido: v.recebido } : {}),
+          ...(v.entrada ? { eddEntrada: v.entrada } : {}),
+          ...(taxas ? { eddTaxas: taxas } : {})
         });
       });
       return lista;
     }
-    const CAMPOS_EDD = ['amount', 'date', 'description', 'aConfirmar', 'devedor', 'telefone', 'eddGerador', 'eddRecebido'];
+    // Campos que só a conta a receber tem (saem dela quando o gerador não manda mais)
+    const CAMPOS_CONTA_EDD = ['telefone', 'eddGerador', 'eddRecebido', 'eddRotulo', 'eddEntrada', 'eddTaxas'];
+    const CAMPOS_EDD = ['amount', 'date', 'description', 'aConfirmar', 'devedor', ...CAMPOS_CONTA_EDD];
+
+    // ===== BAIXA DADA AQUI EM PEDIDO DO GERADOR =====
+    // Valor cheio da baixa (no cartão de crédito, o amount é o que caiu no caixa)
+    const brutoBaixaEdd = (b) => centavosEdd(Number(b.eddBruto) > 0 ? b.eddBruto : b.amount);
+    const PARTES_BAIXA_EDD = { entrada: 'entrada', restante: 'quitação', total: 'pagamento', parte: 'pagamento parcial' };
+    // "Pedido nº 1250 (entrada, Cartão de crédito 3x, taxa R$ 60,90, baixa no EddFinança · falta R$ 2.000,00)".
+    // O nome do cliente fica no "devedor" (aparece ao lado, como nas outras dívidas)
+    function descricaoBaixaEdd(b, falta) {
+      const bruto = brutoBaixaEdd(b);
+      const taxa = centavosEdd(bruto - liquidoEdd(bruto, b.eddTaxa));
+      const detalhes = [PARTES_BAIXA_EDD[b.eddParte] || 'pagamento'];
+      if (b.eddForma) detalhes.push(b.eddForma + (b.eddParcelas ? ' ' + b.eddParcelas + 'x' : ''));
+      if (taxa > 0) detalhes.push('taxa ' + moedaEdd(taxa));
+      detalhes.push('baixa no EddFinança');
+      return (b.eddRotulo || 'Pedido') + ' (' + detalhes.join(', ') + (falta > 0 ? ' · falta ' + moedaEdd(falta) : '') + ')';
+    }
+    // Baixas dadas aqui para pedidos que vieram no pacote. Quando o recibo do mesmo pagamento chega do gerador
+    // (o que ele já recebeu passou do que era na hora da baixa, ou o pedido veio quitado), a baixa daqui sai, ou
+    // diminui, e fica valendo o recibo do gerador. As que sobram diminuem o que falta (locais). Pedido que não
+    // veio no pacote fica como está.
+    function conciliarBaixasEdd(transacoes, pacote) {
+      const docs = new Map(pacote.docs.map(d => [d.id, d]));
+      const porDoc = new Map();
+      transacoes.forEach(t => {
+        if (!t || typeof t.eddBaixa !== 'string' || !docs.has(t.eddBaixa)) return;
+        if (!porDoc.has(t.eddBaixa)) porDoc.set(t.eddBaixa, []);
+        porDoc.get(t.eddBaixa).push(t);
+      });
+      const locais = {}, baixasAlteradas = [], baixasTiradas = [];
+      porDoc.forEach((lista, id) => {
+        const d = docs.get(id);
+        // Das mais antigas para as mais novas
+        lista.sort((a, b) => String(a.confirmadoEm || a.date).localeCompare(String(b.confirmadoEm || b.date)) || String(a.id).localeCompare(String(b.id)));
+        const total = centavosEdd(lista.reduce((soma, b) => soma + brutoBaixaEdd(b), 0));
+        const base = Math.min(...lista.map(b => Number(b.eddBaixaRc) || 0));
+        let resta = !d.falta ? total : Math.min(total, Math.max(0, centavosEdd(d.recebido - base)));
+        let recebido = 0, entrada = 0;
+        lista.forEach(b => {
+          const bruto = brutoBaixaEdd(b);
+          if (resta >= bruto - 0.005) { resta = Math.max(0, centavosEdd(resta - bruto)); baixasTiradas.push(b); return; }
+          const sobra = centavosEdd(bruto - resta);
+          resta = 0;
+          const muda = {};
+          if (sobra !== bruto) { muda.eddBruto = sobra; muda.amount = liquidoEdd(sobra, b.eddTaxa); muda.description = descricaoBaixaEdd({ ...b, eddBruto: sobra }); }
+          if ((Number(b.eddBaixaRc) || 0) !== d.recebido) muda.eddBaixaRc = d.recebido;
+          if (Object.keys(muda).length) baixasAlteradas.push({ t: b, d: muda });
+          recebido += sobra;
+          if (b.eddParte === 'entrada') entrada += sobra;
+        });
+        locais[id] = { recebido: centavosEdd(recebido), entrada: centavosEdd(entrada) };
+      });
+      return { locais, baixasAlteradas, baixasTiradas };
+    }
     const vazioSeNulo = (v) => (v == null ? '' : v);
-    // Compara com o que já está no app: o que entra, o que muda e o que sai
+    // Compara com o que já está no app: o que entra, o que muda e o que sai (e as baixas daqui que os recibos
+    // do gerador substituem)
     function planoEdd(transacoes, pacote, hoje) {
-      const desejados = lancamentosEdd(pacote, hoje);
+      const { locais, baixasAlteradas, baixasTiradas } = conciliarBaixasEdd(transacoes, pacote);
+      const desejados = lancamentosEdd(pacote, hoje, locais);
       const chaves = new Set(desejados.map(d => d.eddId));
       const existentes = new Map(transacoes.filter(t => t && typeof t.eddId === 'string').map(t => [t.eddId, t]));
       const novos = [], alterados = [], tirados = [];
@@ -452,8 +530,11 @@
         if (!/:falta$/.test(t.eddId) && t.date < pacote.de) return;
         tirados.push(t);
       });
-      return { novos, alterados, tirados };
+      return { novos, alterados, tirados, baixasAlteradas, baixasTiradas };
     }
+    // Baixas daqui que os recibos do gerador substituem (saem ou diminuem)
+    const baixasTrocadasEdd = (plano) => (plano.baixasTiradas || []).length + (plano.baixasAlteradas || []).filter(a => 'eddBruto' in a.d).length;
+    const planoVazioEdd = (plano) => !plano.novos.length && !plano.alterados.length && !plano.tirados.length && !baixasTrocadasEdd(plano);
     function resumoPlanoEdd(plano) {
       const conta = (n, um, varios) => n + ' ' + (n === 1 ? um : varios);
       const soma = (l) => l.reduce((a, d) => a + Number(d.amount), 0);
@@ -464,6 +545,8 @@
       if (aReceber.length) partes.push(conta(aReceber.length, 'valor a receber', 'valores a receber') + ' (' + moedaEdd(soma(aReceber)) + ')');
       if (plano.alterados.length) partes.push(conta(plano.alterados.length, 'lançamento atualizado', 'lançamentos atualizados'));
       if (plano.tirados.length) partes.push(conta(plano.tirados.length, 'lançamento tirado', 'lançamentos tirados'));
+      const trocadas = baixasTrocadasEdd(plano);
+      if (trocadas) partes.push(conta(trocadas, 'baixa daqui trocada pelo recibo do gerador', 'baixas daqui trocadas pelos recibos do gerador'));
       return partes.join(', ');
     }
     // Taxa da máquina de cartão somada nos recibos do pacote (0 se nenhum foi no cartão de crédito)
@@ -2298,9 +2381,10 @@
         if (negativa) { exibirNotificacao(avisoMetaNegativa(negativa)); return; }
         const aviso = alvo && typeof alvo.eddId === 'string'
           ? 'Este lançamento veio do gerador de orçamentos. Se apagar aqui, ele volta na próxima vez que você enviar pelo gerador. Para tirar de vez, use "Tirar" no recibo, lá no gerador.\n\nApagar mesmo assim?'
+          : alvo && typeof alvo.eddBaixa === 'string' ? 'Apagar esta baixa de pedido do gerador? Ela sai do saldo e o valor volta para Quem me deve.'
           : alvo && alvo.metaId ? 'Deseja excluir este lançamento? O valor também sai da meta.' : 'Deseja excluir este lançamento?';
         if (confirm(aviso)) {
-          const novasTransacoes = transacoes.filter(t => t.id !== id);
+          const novasTransacoes = alvo && typeof alvo.eddBaixa === 'string' ? voltarBaixaEdd(alvo) : transacoes.filter(t => t.id !== id);
           const hist = alvo ? anotar('Excluiu lançamento', alvo.description + ' · ' + formatarMoeda(alvo.amount) + ' · ' + alvo.category) : historico;
           setTransacoes(novasTransacoes);
           setMetas(novasMetas);
@@ -2311,21 +2395,109 @@
       // ===== CONFIRMAR "RECEBI" / "PAGUEI" =====
       const podeMexer = (t) => podeGerenciar || (meuUid && t.autorUid === meuUid);
       // O lançamento a confirmar passa a contar no saldo. Confirmado antes da data, fica com a data de hoje.
-      // Conta a receber que veio do gerador: a baixa é o recibo de quitação, feito no gerador que mandou
+      // Conta a receber que veio do gerador: o "Recebi" abre a janela da baixa (quanto, como e a taxa do cartão)
       const ehFaltaEdd = (t) => !!(t && typeof t.eddId === 'string' && t.aConfirmar === true);
-      const avisoFaltaEdd = () => exibirNotificacao('Este valor vem do gerador de orçamentos. Registre a entrada ou faça o recibo de quitação lá, e envie de novo para o EddFinança.');
       const geradorDaConta = (t) => linkGeradorEdd(t.eddGerador) || EDD_GERADOR;
       // Link para o pedido no gerador: #doc= (recibo do que falta) ou #entrada= (recibo de entrada)
-      const linkPedidoEdd = (t, tipo) => geradorDaConta(t) + '#' + tipo + '=' + encodeURIComponent(t.eddId.split(':')[0]);
-      const estiloLinkEdd = (cor) => ({ display: 'inline-flex', alignItems: 'center', gap: '4px', border: '1px solid ' + cor, color: cor, borderRadius: '8px', padding: '5px 9px', fontWeight: '700', fontSize: '12px', textDecoration: 'none', whiteSpace: 'nowrap' });
-      // Quem me deve: pedido do gerador que ainda não teve entrada ganha "Registrar entrada"
-      const linkEntradaEdd = (t) => (ehFaltaEdd(t) && !(Number(t.eddRecebido) > 0) ? (
-        <a href={linkPedidoEdd(t, 'entrada')} target="_blank" rel="noopener noreferrer" title={'Abre o pedido no gerador (' + new URL(geradorDaConta(t)).host + ') para anotar a entrada que o cliente deu. Depois, envie de novo para o EddFinança.'} style={estiloLinkEdd('var(--accent-text)')}>
-          Registrar entrada
-        </a>
-      ) : null);
+      const linkPedidoEdd = (t, tipo) => geradorDaConta(t) + '#' + tipo + '=' + encodeURIComponent(String(t.eddId || '').split(':')[0]);
+
+      // ===== BAIXA AQUI DE PEDIDO DO GERADOR =====
+      // A janela guarda o pedido (id da conta), o valor, a forma e as parcelas. A conta a receber diminui (ou,
+      // recebido tudo, vira a própria baixa, guardando como era para o "desfazer").
+      const FORMAS_BAIXA_EDD = ['Pix', 'Dinheiro', 'Cartão de crédito', 'Cartão de débito', 'Transferência', 'Boleto'];
+      const [baixaEdd, setBaixaEdd] = useState(null);
+      const rotuloDaConta = (t) => t.eddRotulo || String(t.description || '').split(' · ')[0] || 'Pedido';
+      const taxasDaConta = (t) => {
+        const lista = String(t.eddTaxas || '').split(',').filter(x => x.trim() !== '').map(Number);
+        return lista.length && lista.every(n => isFinite(n) && n >= 0 && n < 100) ? lista.slice(0, 24) : [];
+      };
+      // Entrada que o pedido já teve (conta importada antes de guardar eddEntrada: pela descrição)
+      const entradaDaConta = (t) => (Number(t.eddEntrada) > 0 ? Number(t.eddEntrada) : / · entrada de /.test(String(t.description || '')) ? Number(t.eddRecebido) || 0 : 0);
+      function abrirBaixaEdd(t, soParte) {
+        if (!podeMexer(t)) { exibirNotificacao('Nesta gestão compartilhada, você só pode confirmar o que você mesmo lançou.'); return; }
+        setBaixaEdd({ id: t.id, valor: soParte ? '' : Number(t.amount).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), forma: 'Pix', parcelas: '1', erro: '', soParte: !!soParte });
+      }
+      // Contas da janela: valor cheio, taxa do cartão, o que entra no saldo, o que fica faltando e a parte
+      function contaBaixaEdd(t, b) {
+        const lido = lerValor(b.valor);
+        const bruto = isFinite(lido) && lido > 0 ? centavosEdd(lido) : 0;
+        const taxas = taxasDaConta(t);
+        const credito = b.forma === 'Cartão de crédito';
+        const parcelas = credito && taxas.length ? Math.min(Math.max(parseInt(b.parcelas, 10) || 1, 1), taxas.length) : 0;
+        const taxa = parcelas ? taxas[parcelas - 1] : 0;
+        const liquido = bruto > 0 ? liquidoEdd(bruto, taxa) : 0;
+        const falta = centavosEdd(Number(t.amount) - bruto);
+        const recebidoAntes = Number(t.eddRecebido) || 0;
+        const parte = falta > 0.004 ? (recebidoAntes > 0 ? 'parte' : 'entrada') : (recebidoAntes > 0 ? 'restante' : 'total');
+        let erro = '';
+        if (!(bruto > 0)) erro = 'Digite quanto recebeu, por exemplo 500 ou 1.250,00.';
+        else if (falta < -0.004) erro = 'O valor passa do que falta receber deste pedido (' + formatarMoeda(t.amount) + ').';
+        return { bruto, taxas, credito, parcelas, taxa, liquido, desconto: centavosEdd(bruto - liquido), falta: Math.max(0, falta), parte, erro };
+      }
+      function confirmarBaixaEdd(e) {
+        if (e && e.preventDefault) e.preventDefault();
+        const t = baixaEdd && transacoes.find(x => x.id === baixaEdd.id);
+        if (!t || !ehFaltaEdd(t)) { setBaixaEdd(null); return; }
+        if (!podeMexer(t)) { setBaixaEdd(null); exibirNotificacao('Nesta gestão compartilhada, você só pode confirmar o que você mesmo lançou.'); return; }
+        const c = contaBaixaEdd(t, baixaEdd);
+        if (c.erro) { setBaixaEdd({ ...baixaEdd, erro: c.erro }); return; }
+        const dia = hojeISO();
+        const pedido = t.eddId.split(':')[0];
+        const rotulo = rotuloDaConta(t);
+        const recebidoAntes = Number(t.eddRecebido) || 0;
+        // Outras baixas daqui do mesmo pedido, ainda sem o recibo do gerador: a mesma base delas
+        const outras = transacoes.filter(x => x.eddBaixa === pedido);
+        const base = outras.length ? Math.min(...outras.map(x => Number(x.eddBaixaRc) || 0)) : recebidoAntes;
+        const forma = FORMAS_BAIXA_EDD.includes(baixaEdd.forma) ? baixaEdd.forma : '';
+        const baixa = {
+          type: 'receita', category: t.category || 'Vendas', amount: c.liquido, date: dia,
+          aConfirmar: false, confirmadoEm: dia, confirmadoPor: nomeAutor, devedor: t.devedor,
+          ...(t.telefone ? { telefone: t.telefone } : {}), ...(t.eddGerador ? { eddGerador: t.eddGerador } : {}),
+          eddBaixa: pedido, eddBruto: c.bruto, eddBaixaRc: base, eddParte: c.parte, eddRotulo: rotulo,
+          ...(forma ? { eddForma: forma } : {}), ...(c.parcelas ? { eddParcelas: c.parcelas, eddTaxa: c.taxa } : {}),
+          autor: nomeAutor, ...(meuUid ? { autorUid: meuUid } : {})
+        };
+        baixa.description = descricaoBaixaEdd(baixa, c.falta);
+        let novasTransacoes;
+        if (c.falta > 0) {
+          // Parte: a baixa é um lançamento novo e a conta fica com o que falta (dizendo a entrada e o que já veio)
+          const recebido = centavosEdd(recebidoAntes + c.bruto);
+          const entrada = centavosEdd(entradaDaConta(t) + (c.parte === 'entrada' ? c.bruto : 0));
+          const conta = { ...t, amount: c.falta, eddRotulo: rotulo, eddRecebido: recebido, description: rotulo + ' · ' + textoFaltaEdd({ recebido, entrada, falta: c.falta }) };
+          if (entrada > 0) conta.eddEntrada = entrada; else delete conta.eddEntrada;
+          novasTransacoes = ordenarPorData([{ id: Date.now(), ...baixa }, ...transacoes.map(x => (x.id === t.id ? conta : x))]);
+        } else {
+          // Tudo: a própria conta vira a baixa, e guarda como era para o "desfazer"
+          novasTransacoes = ordenarPorData(transacoes.map(x => (x.id === t.id ? { id: t.id, ...baixa, eddPendente: { ...t } } : x)));
+        }
+        const hist = anotar('Deu baixa em pedido do gerador', t.devedor + ' · ' + rotulo + ' · ' + formatarMoeda(c.bruto) + (c.falta > 0 ? ' (falta ' + formatarMoeda(c.falta) + ')' : ''));
+        setTransacoes(novasTransacoes);
+        salvarTudoNoDisco({ transacoes: novasTransacoes, historico: hist });
+        setBaixaEdd(null);
+        exibirNotificacao('Recebido: ' + formatarMoeda(c.liquido) + ' entrou no saldo' + (c.falta > 0 ? '. Falta ' + formatarMoeda(c.falta) + ' do ' + rotulo : ''));
+      }
+      // Desfazer (ou apagar) a baixa daqui: ela sai do saldo e o valor volta para a conta do pedido
+      function voltarBaixaEdd(b) {
+        const bruto = brutoBaixaEdd(b);
+        const conta = transacoes.find(x => x.id !== b.id && x.eddId === b.eddBaixa + ':falta' && x.aConfirmar === true);
+        if (conta) {
+          const recebido = Math.max(0, centavosEdd((Number(conta.eddRecebido) || 0) - bruto));
+          const entrada = Math.max(0, centavosEdd(entradaDaConta(conta) - (b.eddParte === 'entrada' ? bruto : 0)));
+          const falta = centavosEdd(Number(conta.amount) + bruto);
+          const nova = { ...conta, amount: falta, description: rotuloDaConta(conta) + ' · ' + textoFaltaEdd({ recebido, entrada, falta }) };
+          if (recebido > 0) nova.eddRecebido = recebido; else delete nova.eddRecebido;
+          if (entrada > 0) nova.eddEntrada = entrada; else delete nova.eddEntrada;
+          return ordenarPorData(transacoes.filter(x => x.id !== b.id).map(x => (x.id === conta.id ? nova : x)));
+        }
+        // Era o pedido inteiro: a conta volta como estava
+        if (b.eddPendente && typeof b.eddPendente === 'object' && typeof b.eddPendente.eddId === 'string') {
+          return ordenarPorData(transacoes.map(x => (x.id === b.id ? { ...b.eddPendente, id: b.id } : x)));
+        }
+        // Sem a conta: ela volta no próximo envio do gerador
+        return transacoes.filter(x => x.id !== b.id);
+      }
       function confirmarLancamento(t) {
-        if (ehFaltaEdd(t)) { avisoFaltaEdd(); return; }
+        if (ehFaltaEdd(t)) { abrirBaixaEdd(t); return; }
         if (!podeMexer(t)) { exibirNotificacao('Nesta gestão compartilhada, você só pode confirmar o que você mesmo lançou.'); return; }
         const entrada = t.type === 'receita';
         const pergunta = entrada
@@ -2340,17 +2512,23 @@
         salvarTudoNoDisco({ transacoes: novasTransacoes, historico: hist });
         exibirNotificacao((entrada ? 'Recebido: ' : 'Pago: ') + formatarMoeda(t.amount) + (entrada ? ' entrou no saldo' : ' saiu do saldo'));
       }
-      const botaoConfirmar = (t) => (ehFaltaEdd(t) ? (
-        <a href={linkPedidoEdd(t, 'doc')} target="_blank" rel="noopener noreferrer" title={'Abre o pedido no gerador (' + new URL(geradorDaConta(t)).host + '). Faça lá o recibo de quitação e envie de novo para o EddFinança.'} style={estiloLinkEdd('var(--c-amber)')}>
-          Quitar no gerador
-        </a>
-      ) : podeMexer(t) && (
-        <button onClick={() => confirmarLancamento(t)} title={t.type === 'receita' ? 'Confirmar que recebeu' : 'Confirmar que pagou'} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', backgroundColor: t.type === 'receita' ? 'var(--accent)' : 'var(--danger-text)', color: '#ffffff', border: 'none', borderRadius: '8px', padding: '6px 10px', fontWeight: '700', fontSize: '12px', cursor: 'pointer', whiteSpace: 'nowrap' }}>
+      const botaoConfirmar = (t) => podeMexer(t) && (
+        <button onClick={() => confirmarLancamento(t)} title={ehFaltaEdd(t) ? 'Dar baixa no ' + rotuloDaConta(t) + ': quanto recebeu e como' : t.type === 'receita' ? 'Confirmar que recebeu' : 'Confirmar que pagou'} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', backgroundColor: t.type === 'receita' ? 'var(--accent)' : 'var(--danger-text)', color: '#ffffff', border: 'none', borderRadius: '8px', padding: '6px 10px', fontWeight: '700', fontSize: '12px', cursor: 'pointer', whiteSpace: 'nowrap' }}>
           <Check size={14} /> {t.type === 'receita' ? 'Recebi' : 'Paguei'}
         </button>
-      ));
+      );
       // Confirmou errado: volta a esperar o "Recebi" / "Paguei" (e volta para a data combinada)
       function desfazerConfirmacao(t) {
+        if (typeof t.eddBaixa === 'string') {
+          if (!podeGerenciar) { avisoSoDono(); return; }
+          if (!confirm('Desfazer a baixa de "' + t.description + '" (' + formatarMoeda(t.amount) + ')? Ela sai do saldo e o valor volta para Quem me deve.')) return;
+          const novasTransacoes = voltarBaixaEdd(t);
+          const hist = anotar('Desfez baixa de pedido do gerador', (t.devedor ? t.devedor + ' · ' : '') + t.description + ' · ' + formatarMoeda(t.amount));
+          setTransacoes(novasTransacoes);
+          salvarTudoNoDisco({ transacoes: novasTransacoes, historico: hist });
+          exibirNotificacao('Baixa desfeita: o valor voltou para Quem me deve');
+          return;
+        }
         if (!podeMexer(t)) { exibirNotificacao('Nesta gestão compartilhada, você só pode mexer no que você mesmo lançou.'); return; }
         if (!confirm('Desfazer a confirmação de "' + t.description + '" (' + formatarMoeda(t.amount) + ')? Ele sai do saldo e volta a esperar o ' + (t.type === 'receita' ? 'Recebi.' : 'Paguei.'))) return;
         const novasTransacoes = ordenarPorData(transacoes.map(x => (x.id === t.id ? { ...x, aConfirmar: true, date: x.dataPrevista || x.date, dataPrevista: undefined, confirmadoEm: undefined, confirmadoPor: undefined } : x)));
@@ -2364,7 +2542,7 @@
         if (t.aConfirmar === false && t.confirmadoEm) return (
           <span title={'Confirmado por ' + (t.confirmadoPor || 'você')} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '10px', padding: '2px 8px', borderRadius: '6px', backgroundColor: 'rgba(var(--accent-rgb), 0.15)', color: 'var(--accent-text)', fontWeight: '700' }}>
             ✓ {t.type === 'receita' ? 'Recebido' : 'Pago'} em {formatarDataBR(t.confirmadoEm).slice(0, 5)}
-            {podeMexer(t) && <button onClick={() => desfazerConfirmacao(t)} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--text-muted)', fontSize: '10px', fontWeight: '600', textDecoration: 'underline', cursor: 'pointer' }}>desfazer</button>}
+            {podeMexer(t) && (typeof t.eddBaixa !== 'string' || podeGerenciar) && <button onClick={() => desfazerConfirmacao(t)} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--text-muted)', fontSize: '10px', fontWeight: '600', textDecoration: 'underline', cursor: 'pointer' }}>desfazer</button>}
           </span>
         );
         if (t.date > hoje) return <span style={{ fontSize: '10px', padding: '2px 8px', borderRadius: '6px', border: '1px dashed var(--border-strong)', color: 'var(--text-muted)', fontWeight: '700', textTransform: 'uppercase' }}>Agendado</span>;
@@ -2417,7 +2595,7 @@
 
       // Recebeu só uma parte: a parte vira receita no saldo e a dívida fica com o que falta
       function receberParte(t) {
-        if (ehFaltaEdd(t)) { avisoFaltaEdd(); return; }
+        if (ehFaltaEdd(t)) { abrirBaixaEdd(t, true); return; }
         const v = Math.round(lerValor(valorParte) * 100) / 100;
         if (!(v > 0)) { exibirNotificacao('Digite quanto recebeu, por exemplo 50'); return; }
         if (!podeMexer(t)) { exibirNotificacao('Nesta gestão compartilhada, você só pode confirmar o que você mesmo lançou.'); return; }
@@ -2439,34 +2617,43 @@
       function importarPacoteEdd() {
         if (!pacoteEdd) return;
         const plano = planoEdd(transacoes, pacoteEdd, hoje);
-        if (!plano.novos.length && !plano.alterados.length && !plano.tirados.length) {
+        if (planoVazioEdd(plano)) {
           descartarPacoteEdd();
           exibirNotificacao('Já estava tudo igual ao gerador');
           return;
         }
         // Convidado da gestão compartilhada não apaga: o que sairia fica, e o dono importa depois
         if (plano.tirados.length && !podeGerenciar) plano.tirados = [];
+        if (plano.baixasTiradas.length && !podeGerenciar) plano.baixasTiradas = [];
+        if (!podeGerenciar) plano.baixasAlteradas = plano.baixasAlteradas.filter(a => meuUid && a.t.autorUid === meuUid);
         const campos = (d) => {
           const c = { amount: d.amount, date: d.date, description: d.description };
-          if (d.aConfirmar) { c.aConfirmar = true; c.devedor = d.devedor; if (d.telefone) c.telefone = d.telefone; if (d.eddGerador) c.eddGerador = d.eddGerador; if (d.eddRecebido) c.eddRecebido = d.eddRecebido; }
+          if (d.aConfirmar) { c.aConfirmar = true; c.devedor = d.devedor; CAMPOS_CONTA_EDD.forEach(k => { if (d[k]) c[k] = d[k]; }); }
           return c;
         };
-        const sair = new Set(plano.tirados.map(t => t.id));
+        const sair = new Set([...plano.tirados, ...plano.baixasTiradas].map(t => t.id));
         const mudar = new Map(plano.alterados.map(a => [a.t.id, a.d]));
+        const mudarBaixa = new Map(plano.baixasAlteradas.map(a => [a.t.id, a.d]));
         const autoria = { autor: 'Gerador' + (pacoteEdd.nome ? ' ' + pacoteEdd.nome : ''), ...(meuUid ? { autorUid: meuUid } : {}) };
         const atualizadas = transacoes.filter(t => !sair.has(t.id)).map(t => {
+          if (mudarBaixa.has(t.id)) return { ...t, ...mudarBaixa.get(t.id) };
           const d = mudar.get(t.id);
           if (!d) return t;
           const novo = { ...t, ...campos(d) };
           if (d.aConfirmar) {
             delete novo.confirmadoEm; delete novo.confirmadoPor; delete novo.dataPrevista;
-            if (!d.telefone) delete novo.telefone;
-            if (!d.eddGerador) delete novo.eddGerador;
-            if (!d.eddRecebido) delete novo.eddRecebido;
+            CAMPOS_CONTA_EDD.forEach(k => { if (!d[k]) delete novo[k]; });
           }
           return novo;
         });
-        const novos = plano.novos.map(d => ({ id: 'edd-' + d.eddId.replace(':', '-'), eddId: d.eddId, type: 'receita', category: 'Vendas', ...campos(d), ...autoria }));
+        // O id de sempre, ou outro se ele já estiver em uso (pela baixa do pedido inteiro dada aqui, por exemplo)
+        const usados = new Set(atualizadas.map(t => String(t.id)));
+        const novos = plano.novos.map(d => {
+          let id = 'edd-' + d.eddId.replace(':', '-');
+          if (usados.has(id)) id += '-' + Date.now().toString(36);
+          usados.add(id);
+          return { id, eddId: d.eddId, type: 'receita', category: 'Vendas', ...campos(d), ...autoria };
+        });
         const novasTransacoes = ordenarPorData([...novos, ...atualizadas]);
         const resumo = resumoPlanoEdd(plano);
         const hist = anotar('Importou do gerador' + (pacoteEdd.nome ? ' da ' + pacoteEdd.nome : ''), resumo);
@@ -3312,7 +3499,7 @@
 
               {pacoteEdd && abaAtiva !== 'admin' && (() => {
                 const plano = planoEdd(transacoes, pacoteEdd, hoje);
-                const nada = !plano.novos.length && !plano.alterados.length && !plano.tirados.length;
+                const nada = planoVazioEdd(plano);
                 // Espera a nuvem terminar de conferir, senão a cópia da conta poderia passar por cima
                 const esperando = statusNuvem === 'conectando' || statusNuvem === 'salvando' || (!!espacoAtivo && !espacoServidorRef.current);
                 const destino = espacoAtivo ? 'na gestão compartilhada ' + espacoAtivo.nome : 'nas suas finanças pessoais';
@@ -3322,7 +3509,7 @@
                     <p id="resumo-pacote-edd" style={{ margin: 0, fontSize: '14px', color: 'var(--text)' }}>
                       {nada ? 'Já está tudo igual ao gerador. Não há nada novo para importar.' : <React.Fragment>Vai entrar {destino}: <strong>{resumoPlanoEdd(plano)}</strong>.</React.Fragment>}
                     </p>
-                    {!nada && <p style={{ margin: '8px 0 0 0', fontSize: '12px', color: 'var(--text-muted)' }}>Os recibos entram como receita em Vendas{taxaPacoteEdd(pacoteEdd) > 0 ? ', e os do cartão de crédito já sem a taxa da máquina (' + moedaEdd(taxaPacoteEdd(pacoteEdd)) + ' neste envio)' : ''}. O que falta receber de cada pedido vai para Quem me deve, dizendo a entrada que já veio, e sai sozinho quando o recibo de quitação vier do gerador.{espacoAtivo ? '' : ' Para lançar numa gestão compartilhada, troque de gestão no menu antes de importar.'}</p>}
+                    {!nada && <p style={{ margin: '8px 0 0 0', fontSize: '12px', color: 'var(--text-muted)' }}>Os recibos entram como receita em Vendas{taxaPacoteEdd(pacoteEdd) > 0 ? ', e os do cartão de crédito já sem a taxa da máquina (' + moedaEdd(taxaPacoteEdd(pacoteEdd)) + ' neste envio)' : ''}. O que falta receber de cada pedido vai para Quem me deve, dizendo a entrada que já veio. Quando o cliente pagar, dê baixa lá em Recebi; se o recibo também for feito no gerador, ele toma o lugar da baixa, sem contar duas vezes.{espacoAtivo ? '' : ' Para lançar numa gestão compartilhada, troque de gestão no menu antes de importar.'}</p>}
                     <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginTop: '14px' }}>
                       {!nada && <button onClick={importarPacoteEdd} disabled={esperando} style={{ ...estilos.buttonPrimary, ...(esperando ? { opacity: 0.6, cursor: 'wait' } : {}) }}><Check size={16} /> {esperando ? 'Sincronizando…' : 'Importar'}</button>}
                       <button onClick={descartarPacoteEdd} style={{ background: 'none', border: '1px solid var(--border-strong)', color: 'var(--text)', borderRadius: '12px', padding: '10px 16px', fontWeight: '600', fontSize: '14px', cursor: 'pointer' }}>{nada ? 'Fechar' : 'Agora não'}</button>
@@ -4184,9 +4371,8 @@
                                 </div>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                                   <strong style={{ fontSize: '15px', color: 'var(--text-strong)', whiteSpace: 'nowrap' }}>{formatarMoeda(t.amount)}</strong>
-                                  {linkEntradaEdd(t)}
                                   {botaoConfirmar(t)}
-                                  {podeMexer(t) && !ehFaltaEdd(t) && <button onClick={() => { setParteAberta(parteAberta === t.id ? null : t.id); setValorParte(''); }} style={{ background: 'none', border: '1px solid var(--border-strong)', color: 'var(--text)', borderRadius: '8px', padding: '5px 9px', fontWeight: '600', fontSize: '12px', cursor: 'pointer', whiteSpace: 'nowrap' }}>Recebi parte</button>}
+                                  {podeMexer(t) && <button onClick={() => { if (ehFaltaEdd(t)) { abrirBaixaEdd(t, true); return; } setParteAberta(parteAberta === t.id ? null : t.id); setValorParte(''); }} title={ehFaltaEdd(t) ? 'Recebeu só uma parte do ' + rotuloDaConta(t) : 'Recebeu só uma parte'} style={{ background: 'none', border: '1px solid var(--border-strong)', color: 'var(--text)', borderRadius: '8px', padding: '5px 9px', fontWeight: '600', fontSize: '12px', cursor: 'pointer', whiteSpace: 'nowrap' }}>Recebi parte</button>}
                                   {botoesItem(t)}
                                 </div>
                               </div>
@@ -4363,6 +4549,59 @@
 
             </div>
           </main>
+
+          {baixaEdd && (() => {
+            const t = transacoes.find(x => x.id === baixaEdd.id);
+            if (!t || !ehFaltaEdd(t)) return null;
+            const c = contaBaixaEdd(t, baixaEdd);
+            const mudar = (campo, v) => setBaixaEdd(b => ({ ...b, [campo]: v, erro: '' }));
+            const rotuloCampo = { display: 'block', fontSize: '12px', fontWeight: 'bold', color: 'var(--text-muted)', marginBottom: '6px' };
+            // Recibo em PDF para o cliente: o de entrada, se ainda não teve entrada e é só uma parte
+            const linkRecibo = linkPedidoEdd(t, c.falta > 0 && !(Number(t.eddRecebido) > 0) ? 'entrada' : 'doc');
+            const fechar = () => setBaixaEdd(null);
+            return (
+              <div style={estilos.modalOverlay} onKeyDown={e => { if (e.key === 'Escape') fechar(); }}>
+                <div role="dialog" aria-modal="true" aria-labelledby="titulo-baixa-edd" style={estilos.modalContent}>
+                  <h3 id="titulo-baixa-edd" style={{ fontSize: '18px', fontWeight: 'bold', color: 'var(--text-strong)', margin: '0 0 4px 0' }}>Recebi · {rotuloDaConta(t)}</h3>
+                  <p style={{ fontSize: '13px', color: 'var(--text-muted)', margin: '0 0 18px 0' }}>{t.devedor} · falta {formatarMoeda(t.amount)}{Number(t.eddRecebido) > 0 ? ' (já recebeu ' + formatarMoeda(t.eddRecebido) + ')' : ''}</p>
+                  {baixaEdd.erro && <div role="alert" style={{ backgroundColor: 'rgba(244,63,94,0.15)', color: 'var(--danger-text)', padding: '10px', borderRadius: '8px', fontSize: '12px', marginBottom: '16px' }}>{baixaEdd.erro}</div>}
+                  <form onSubmit={confirmarBaixaEdd} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: '12px' }}>
+                      <label><span style={rotuloCampo}>Valor recebido (R$)</span>
+                        <input id="valor-baixa-edd" autoFocus={baixaEdd.soParte} inputMode="decimal" value={baixaEdd.valor} onChange={e => mudar('valor', e.target.value)} placeholder="Ex: 500,00" style={{ ...estilos.input, fontSize: '16px', fontWeight: 'bold' }} />
+                      </label>
+                      <label><span style={rotuloCampo}>Forma de pagamento</span>
+                        <select id="forma-baixa-edd" value={baixaEdd.forma} onChange={e => mudar('forma', e.target.value)} style={estilos.input}>
+                          {FORMAS_BAIXA_EDD.map(f => <option key={f} value={f}>{f}</option>)}
+                        </select>
+                      </label>
+                    </div>
+                    {c.credito && c.taxas.length > 0 && (
+                      <label><span style={rotuloCampo}>Parcelas no cartão</span>
+                        <select id="parcelas-baixa-edd" value={String(c.parcelas)} onChange={e => mudar('parcelas', e.target.value)} style={estilos.input}>
+                          {c.taxas.map((taxa, i) => <option key={i} value={String(i + 1)}>{(i + 1) + 'x (taxa ' + textoTaxaEdd(taxa) + ')'}</option>)}
+                        </select>
+                      </label>
+                    )}
+                    <p id="conta-baixa-edd" style={{ margin: 0, fontSize: '13px', color: 'var(--text)', lineHeight: 1.5 }}>
+                      {c.bruto > 0 && !c.erro && (c.desconto > 0
+                        ? 'Taxa da máquina em ' + c.parcelas + 'x: ' + formatarMoeda(c.desconto) + ' (' + textoTaxaEdd(c.taxa) + '). Entra no saldo ' + formatarMoeda(c.liquido) + '. '
+                        : 'Entra no saldo ' + formatarMoeda(c.liquido) + '. ')}
+                      {c.bruto > 0 && !c.erro && (c.falta > 0 ? 'Fica faltando ' + formatarMoeda(c.falta) + ' em Quem me deve.' : 'O pedido sai de Quem me deve.')}
+                      {c.credito && !c.taxas.length && ' A taxa do cartão aparece aqui depois que você enviar de novo pelo gerador.'}
+                    </p>
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', flexWrap: 'wrap', marginTop: '4px' }}>
+                      <button type="button" onClick={fechar} style={{ backgroundColor: 'var(--border)', color: 'var(--text)', border: 'none', padding: '10px 16px', borderRadius: '10px', fontWeight: 'bold', cursor: 'pointer' }}>Cancelar</button>
+                      <button type="submit" style={estilos.buttonPrimary}><Check size={16} /> Confirmar recebimento</button>
+                    </div>
+                  </form>
+                  <p style={{ margin: '18px 0 0 0', paddingTop: '14px', borderTop: '1px solid var(--border)', fontSize: '12px', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                    Quer o recibo em PDF para o cliente? <a href={linkRecibo} target="_blank" rel="noopener noreferrer" title={'Abre o pedido no gerador (' + new URL(geradorDaConta(t)).host + ')'} style={{ color: 'var(--accent-text)', fontWeight: '700' }}>Fazer o recibo no gerador</a>. Se fizer lá também, o recibo toma o lugar desta baixa quando você enviar de novo, sem contar duas vezes.
+                  </p>
+                </div>
+              </div>
+            );
+          })()}
 
           {modalTransacaoAberto && (
             <div style={estilos.modalOverlay}>

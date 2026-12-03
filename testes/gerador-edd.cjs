@@ -1,7 +1,8 @@
 // Testa os recibos do gerador de orçamentos (o da EDD Cortinas e os dos sistemas das outras lojas): pacote no
-// endereço (#gerador-edd=...), Importar, "Quitar no gerador" e "Registrar entrada" em Quem me deve (voltam ao
-// gerador que mandou), entrada e o que falta na descrição, taxa da máquina no cartão de crédito, enviar de novo
-// sem duplicar, quitação, pacote de gerador antigo, link estragado e o aviso na tela de login.
+// endereço (#gerador-edd=...), Importar, entrada e o que falta na descrição, taxa da máquina no cartão de crédito,
+// enviar de novo sem duplicar, quitação, pacote de gerador antigo, link estragado, o aviso na tela de login e a
+// baixa dada aqui ("Recebi" / "Recebi parte" em Quem me deve, com a taxa do cartão): o recibo do gerador toma
+// o lugar dela, sem contar duas vezes, e o link "Fazer o recibo no gerador" volta ao gerador que mandou.
 // Uso: node testes/gerador-edd.cjs <index.html sem FIREBASE_CONFIG>
 // (precisa de babel.js, react.js, scheduler.js e rtr.js nesta pasta, como os outros testes)
 const fs = require('fs'), vm = require('vm'), path = require('path');
@@ -26,6 +27,8 @@ const pacote = {
   app: 'gerador-edd', v: 1, em: '2026-11-30T18:00:00.000Z', de: '2026-11-01',
   // Sistema de outra loja: o nome aparece no cartão e o "Quitar no gerador" volta para lá (sem o ? e o #)
   nome: 'Luxo Decor', g: 'https://luxodecor.com.br/orcamento.html?x=1#y',
+  // Taxas da máquina do cartão de crédito em 1x a 10x (a baixa daqui usa)
+  tx: [3.09, 5.79, 6.09, 7.99, 8.09, 8.19, 9.49, 9.68, 10.37, 11.05],
   docs: [
     // Entrada de 500 e falta 500: o pacote diz quanto já veio (rc) e quanto foi entrada (re)
     { id: A, n: '1240', tp: 'Pedido', c: 'Ana Souza', tel: '85999990000', v: 1000, s: 'Em produção', dt: '2026-11-27', pv: '2026-12-10', r: [{ id: 'r1', p: 'entrada', v: 500, d: '2026-11-28', f: 'Pix' }], falta: 500, rc: 500, re: 500 },
@@ -56,7 +59,7 @@ ctx.confirm = (m) => { perguntas.push(m); return false; };
 ctx.IS_REACT_ACT_ENVIRONMENT = true;
 vm.createContext(ctx);
 for (const f of ['babel.js', 'react.js', 'scheduler.js', 'rtr.js']) vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), ctx);
-vm.runInContext(ctx.Babel.transform(src.replace(/const container = document[\s\S]*$/, ''), { presets: ['react'] }).code + '\n;Object.assign(globalThis, { App, TelaLogin, esperandoLoginEdd, lerPacoteEdd, linkGeradorEdd, tituloPacoteEdd, lancamentosEdd });', ctx);
+vm.runInContext(ctx.Babel.transform(src.replace(/const container = document[\s\S]*$/, ''), { presets: ['react'] }).code + '\n;Object.assign(globalThis, { App, TelaLogin, esperandoLoginEdd, lerPacoteEdd, linkGeradorEdd, tituloPacoteEdd, lancamentosEdd, planoEdd, resumoPlanoEdd });', ctx);
 const TR = ctx.ReactTestRenderer;
 const act = (fn) => TR.act(() => { fn(); });
 let root;
@@ -72,6 +75,23 @@ const clicar = (t) => { const b = root.root.findAll(n => n.type === 'button').fi
 const lsTrans = () => JSON.parse(ctx.localStorage.getItem('@finapp_transacoes') || '[]');
 const por = (eddId) => lsTrans().find(t => t.eddId === eddId);
 const mudarEndereco = (hash) => { ctx.location.hash = hash; act(() => { (ouvintes.hashchange || []).forEach(f => f()); }); };
+// Janela da baixa: abre pelo "Recebi" (ou "Recebi parte") da conta do pedido, muda campos e confirma
+const abrirBaixa = (rotulo, soParte) => {
+  const titulo = soParte ? 'Recebeu só uma parte do ' + rotulo : 'Dar baixa no ' + rotulo + ': quanto recebeu e como';
+  const b = root.root.findAll(n => n.type === 'button' && n.props.title === titulo)[0];
+  if (!b) throw new Error('Botão não achado: ' + titulo);
+  act(() => b.props.onClick());
+};
+const botoesDeBaixa = (comeco) => root.root.findAll(n => n.type === 'button' && String(n.props.title || '').startsWith(comeco));
+const janela = () => root.root.findAll(n => n.props && n.props.role === 'dialog' && n.props['aria-labelledby'] === 'titulo-baixa-edd')[0];
+const naJanela = (id) => { const j = janela(); const el = j && j.findAll(n => n.props && n.props.id === id)[0]; if (!el) throw new Error('Campo não achado na janela: ' + id); return el; };
+const mudarNaJanela = (id, valor) => act(() => naJanela(id).props.onChange({ target: { value: valor } }));
+const textoJanela = () => { const j = janela(); return j ? esp(textoEl(j.props.children)).trim() : ''; };
+const contaJanela = () => esp(textoEl(naJanela('conta-baixa-edd').props.children)).trim();
+const linkJanela = () => { const j = janela(); return j && j.findAll(n => n.type === 'a')[0]; };
+const confirmarJanela = () => { const f = janela().findAll(n => n.type === 'form')[0]; act(() => f.props.onSubmit({ preventDefault() {} })); };
+const fecharJanela = () => { const b = janela().findAll(n => n.type === 'button' && textoEl(n.props.children).includes('Cancelar'))[0]; act(() => b.props.onClick()); };
+const baixasDe = (doc) => lsTrans().filter(t => t.eddBaixa === doc);
 const check = (cond, msg) => { console.log((cond ? 'OK   ' : 'FALHA') + ' - ' + msg); if (!cond) process.exitCode = 1; };
 const esp = (t) => String(t == null ? '' : t).replace(/\s+/g, ' ');
 
@@ -85,8 +105,11 @@ check(lsTrans().length === existentes.length, 'Nada muda antes de tocar em Impor
 const titulo = () => { const c = cartao(); const h = c && c.findAll(n => n.type === 'h3')[0]; return h ? textoEl(h.props.children).trim() : ''; };
 check(titulo() === 'Recibos do gerador da Luxo Decor', 'O cartão diz de qual loja veio (' + titulo() + ')');
 clicar('Quem me deve');
-const linkE = root.root.findAll(n => n.type === 'a' && typeof n.props.href === 'string' && n.props.href.endsWith('#doc=' + E))[0];
-check(linkE && linkE.props.href === 'https://eddcortinas.com.br/orcamento.html#doc=' + E, 'Endereço de gerador estragado não vira link (usa o da EDD)');
+abrirBaixa('Pedido nº 1235');
+const linkE = linkJanela();
+check(linkE && linkE.props.href === 'https://eddcortinas.com.br/orcamento.html#doc=' + E, 'Endereço de gerador estragado não vira link (usa o da EDD) (' + (linkE && linkE.props.href) + ')');
+fecharJanela();
+check(!janela(), 'Cancelar fecha a janela da baixa');
 
 // 2) Importar
 act(() => botaoDoCartao('Importar').props.onClick());
@@ -111,15 +134,20 @@ check(lsTrans().some(t => t.id === 1), 'Lançamentos da pessoa continuam');
 check(!ctx.sessionStorage.getItem('@finapp_pacoteEdd'), 'O pacote sai da aba depois de importar');
 check(tela().includes('Importado: 1 recibo novo'), 'Aviso depois de importar');
 
-// 3) Quem me deve: conta do gerador se quita no gerador
+// 3) Quem me deve: a conta do gerador tem "Recebi" e "Recebi parte", como as outras dívidas
 clicar('Quem me deve');
-const links = root.root.findAll(n => n.type === 'a' && textoEl(n.props.children).includes('Quitar no gerador'));
-check(links.length === 2 && links.every(a => a.props.href.startsWith('https://luxodecor.com.br/orcamento.html#doc=')) && links.some(a => a.props.href === 'https://luxodecor.com.br/orcamento.html#doc=' + A), 'Contas do gerador têm "Quitar no gerador", que abre o pedido no gerador da loja que mandou');
-check(links.every(a => String(a.props.title).includes('(luxodecor.com.br)')), 'O link mostra o site do gerador ao passar o mouse');
-check(!root.root.findAll(n => n.type === 'button').some(b => textoEl(b.props.children).includes('Recebi parte')), 'Contas do gerador não têm "Recebi parte"');
-const entradas = root.root.findAll(n => n.type === 'a' && textoEl(n.props.children).includes('Registrar entrada'));
-check(entradas.length === 1 && entradas[0].props.href === 'https://luxodecor.com.br/orcamento.html#entrada=' + G && String(entradas[0].props.title).includes('(luxodecor.com.br)'),
-  'Só o pedido sem entrada tem "Registrar entrada", que abre o recibo de entrada no gerador da loja (' + entradas.map(a => a.props.href).join(', ') + ')');
+check(botoesDeBaixa('Dar baixa no Pedido nº').length === 2 && botoesDeBaixa('Recebeu só uma parte do Pedido nº').length === 2, 'Contas do gerador têm "Recebi" e "Recebi parte"');
+check(!root.root.findAll(n => n.type === 'a' && /Quitar no gerador|Registrar entrada/.test(textoEl(n.props.children))).length, 'A lista não manda mais para o gerador');
+abrirBaixa('Pedido nº 1240');
+check(textoJanela().startsWith('Recebi · Pedido nº 1240Ana Souza · falta R$ 500,00 (já recebeu R$ 500,00)'), 'Janela da baixa: pedido, cliente, o que falta e o que já veio (' + textoJanela().slice(0, 90) + ')');
+check(naJanela('valor-baixa-edd').props.value === '500,00' && naJanela('forma-baixa-edd').props.value === 'Pix', '"Recebi" já vem com o que falta e Pix');
+check(contaJanela() === 'Entra no saldo R$ 500,00. O pedido sai de Quem me deve.', 'A janela diz o que entra e que o pedido sai (' + contaJanela() + ')');
+const linkA = linkJanela();
+check(linkA && linkA.props.href === 'https://luxodecor.com.br/orcamento.html#doc=' + A && String(linkA.props.title).includes('(luxodecor.com.br)'), '"Fazer o recibo no gerador" abre o pedido no gerador da loja que mandou (' + (linkA && linkA.props.href) + ')');
+fecharJanela();
+abrirBaixa('Pedido nº 1250', true);
+check(naJanela('valor-baixa-edd').props.value === '' && linkJanela().props.href === 'https://luxodecor.com.br/orcamento.html#entrada=' + G, '"Recebi parte" vem em branco, e o recibo de um pedido sem entrada é o de entrada');
+fecharJanela();
 check(esp(tela()).includes('Pedido nº 1240 · entrada de R$ 500,00 · falta R$ 500,00'), 'Quem me deve mostra a entrada e o que falta');
 
 // 4) Mandar de novo o mesmo pacote: nada duplica
@@ -175,4 +203,119 @@ const um = ctx.esperandoLoginEdd({ nome: 'EDD Cortinas', docs: [{ recibos: [{}],
 check(um.titulo === 'Recibos do gerador da EDD Cortinas' && um.texto.startsWith('Chegou 1 recibo. Entre'), 'Um recibo só: "Chegou 1 recibo"');
 act(() => { login.update(ctx.React.createElement(ctx.TelaLogin, { estado: 'fora', aoGoogle: nada, aoEntrar: nada, aoCriar: nada, aoEsqueci: nada, traduzir: () => '', aoTentarDeNovo: nada, avisoExterno: '', recibosEsperando: null })); });
 check(!login.root.findAll(n => n.props && n.props.id === 'login-recibos-edd').length, 'Sem recibos esperando, o login fica como sempre');
+// 9) Baixa dada aqui: entrada no cartão, o mesmo envio de novo, o recibo do gerador no lugar dela, quitação
+const confirmarSempre = (fn) => { const antes = ctx.confirm; ctx.confirm = (m) => { perguntas.push(m); return true; }; try { fn(); } finally { ctx.confirm = antes; } };
+clicar('Quem me deve');
+abrirBaixa('Pedido nº 1250', true);
+confirmarJanela();
+check(textoJanela().includes('Digite quanto recebeu') && !baixasDe(G).length, 'Sem valor: a janela pede o valor e nada muda');
+mudarNaJanela('valor-baixa-edd', '3.500,00');
+confirmarJanela();
+check(textoJanela().includes('O valor passa do que falta receber deste pedido (R$ 3.000,00).') && !baixasDe(G).length, 'Mais do que falta: a janela avisa e nada muda');
+mudarNaJanela('valor-baixa-edd', '1000');
+mudarNaJanela('forma-baixa-edd', 'Cartão de crédito');
+mudarNaJanela('parcelas-baixa-edd', '3');
+check(contaJanela() === 'Taxa da máquina em 3x: R$ 60,90 (6,09%). Entra no saldo R$ 939,10. Fica faltando R$ 2.000,00 em Quem me deve.', 'Cartão 3x: a janela mostra a taxa da máquina e o que entra (' + contaJanela() + ')');
+const opcoes = naJanela('parcelas-baixa-edd').findAll(n => n.type === 'option').map(o => textoEl(o.props.children));
+check(opcoes.length === 10 && opcoes[0] === '1x (taxa 3,09%)' && opcoes[9] === '10x (taxa 11,05%)', 'Parcelas de 1x a 10x com as taxas que vieram do gerador (' + opcoes[0] + ' … ' + opcoes[9] + ')');
+confirmarJanela();
+check(!janela(), 'Confirmar fecha a janela');
+const bG = baixasDe(G)[0];
+check(bG && bG.amount === 939.1 && bG.eddBruto === 1000 && bG.eddParte === 'entrada' && bG.eddForma === 'Cartão de crédito' && bG.eddParcelas === 3 && bG.eddTaxa === 6.09 && bG.eddBaixaRc === 0,
+  'A baixa entra com o que caiu no caixa e guarda o valor cheio, a parte e a taxa (' + (bG && [bG.amount, bG.eddBruto, bG.eddParte, bG.eddParcelas, bG.eddTaxa].join(' ')) + ')');
+check(bG && bG.type === 'receita' && bG.category === 'Vendas' && bG.aConfirmar === false && !!bG.confirmadoEm && bG.devedor === 'Gustavo Nunes' && bG.eddId === undefined, 'A baixa é receita em Vendas, já confirmada e no nome do cliente');
+check(bG && esp(bG.description) === 'Pedido nº 1250 (entrada, Cartão de crédito 3x, taxa R$ 60,90, baixa no EddFinança · falta R$ 2.000,00)', 'Descrição da baixa (' + esp(bG && bG.description) + ')');
+const fG = por(G + ':falta');
+check(fG && fG.amount === 2000 && esp(fG.description) === 'Pedido nº 1250 · entrada de R$ 1.000,00 · falta R$ 2.000,00' && fG.eddRecebido === 1000 && fG.eddEntrada === 1000,
+  'A conta fica com o que falta e diz a entrada (' + (fG && fG.amount + ' · ' + esp(fG.description)) + ')');
+check(tela().includes('Recebido: R$ 939,10 entrou no saldo. Falta R$ 2.000,00 do Pedido nº 1250'), 'Aviso depois da baixa');
+
+// O gerador ainda não sabe: mandar de novo não muda nada
+mudarEndereco('#gerador-edd=' + codificar(pacote2));
+check(resumo().startsWith('Já está tudo igual ao gerador'), 'Mesmo envio depois da baixa: tudo igual, a baixa daqui vale (' + resumo() + ')');
+act(() => botaoDoCartao('Fechar').props.onClick());
+
+// O mesmo recibo feito no gerador: ele toma o lugar da baixa daqui
+const pacote3 = JSON.parse(JSON.stringify(pacote2));
+const gDoc = pacote3.docs.find(d => d.id === G);
+gDoc.r = [{ id: 'r10', p: 'entrada', v: 1000, d: '2026-12-01', f: 'Cartão de crédito', x: 3, t: 6.09, l: 939.1 }];
+Object.assign(gDoc, { falta: 2000, rc: 1000, re: 1000 });
+mudarEndereco('#gerador-edd=' + codificar(pacote3));
+check(resumo() === 'Vai entrar nas suas finanças pessoais: 1 recibo novo (R$ 939,10), 1 baixa daqui trocada pelo recibo do gerador.', 'Recibo do gerador da mesma entrada: resumo (' + resumo() + ')');
+act(() => botaoDoCartao('Importar').props.onClick());
+const somaG = lsTrans().filter(t => (t.eddId && t.eddId.startsWith(G + ':') && !t.aConfirmar) || t.eddBaixa === G).reduce((a, t) => a + t.amount, 0);
+check(!baixasDe(G).length && por(G + ':r10') && por(G + ':r10').amount === 939.1 && Math.abs(somaG - 939.1) < 0.001, 'A baixa sai e fica o recibo do gerador: a entrada conta uma vez só (' + somaG + ')');
+check(por(G + ':falta') && por(G + ':falta').amount === 2000 && esp(por(G + ':falta').description) === 'Pedido nº 1250 · entrada de R$ 1.000,00 · falta R$ 2.000,00', 'A conta continua com o que falta');
+
+// O resto, tudo de uma vez, no Pix
+clicar('Quem me deve');
+abrirBaixa('Pedido nº 1250');
+check(naJanela('valor-baixa-edd').props.value === '2.000,00' && contaJanela() === 'Entra no saldo R$ 2.000,00. O pedido sai de Quem me deve.', '"Recebi" com o resto (' + contaJanela() + ')');
+confirmarJanela();
+const inteira = lsTrans().find(t => t.id === 'edd-' + G + '-falta');
+check(!por(G + ':falta') && inteira && inteira.eddBaixa === G && inteira.eddParte === 'restante' && inteira.amount === 2000 && inteira.eddBaixaRc === 1000 && inteira.eddPendente && inteira.eddPendente.eddId === G + ':falta',
+  'Recebido tudo: a conta vira a baixa e guarda como era (' + (inteira && [inteira.eddParte, inteira.amount, inteira.eddBaixaRc].join(' ')) + ')');
+check(inteira && esp(inteira.description) === 'Pedido nº 1250 (quitação, Pix, baixa no EddFinança)', 'Descrição da quitação dada aqui (' + esp(inteira && inteira.description) + ')');
+check(!botoesDeBaixa('Dar baixa no Pedido nº 1250').length && esp(tela()).includes('Gustavo Nunes · Pedido nº 1250 (quitação, Pix, baixa no EddFinança)'), 'O pedido sai de Quem me deve e aparece em Já recebidos');
+
+// Desfazer: a conta volta como estava
+clicar('Extrato');
+const desfazer = root.root.findAll(n => n.type === 'button' && textoEl(n.props.children) === 'desfazer');
+check(desfazer.length === 1, 'No extrato, a baixa tem "desfazer" (' + desfazer.length + ')');
+confirmarSempre(() => act(() => desfazer[0].props.onClick()));
+check(esp(perguntas[perguntas.length - 1]).startsWith('Desfazer a baixa de "Pedido nº 1250 (quitação, Pix, baixa no EddFinança)" (R$ 2.000,00)?'), 'Pergunta antes de desfazer');
+const voltou = por(G + ':falta');
+check(voltou && voltou.id === 'edd-' + G + '-falta' && voltou.aConfirmar === true && voltou.amount === 2000 && !baixasDe(G).length && esp(voltou.description) === 'Pedido nº 1250 · entrada de R$ 1.000,00 · falta R$ 2.000,00',
+  'Desfeita: a conta volta para Quem me deve como estava');
+
+// Baixa de tudo de novo e, depois, a quitação feita no gerador
+clicar('Quem me deve');
+abrirBaixa('Pedido nº 1250');
+confirmarJanela();
+const pacote4 = JSON.parse(JSON.stringify(pacote3));
+const gDoc4 = pacote4.docs.find(d => d.id === G);
+gDoc4.r.push({ id: 'r11', p: 'restante', v: 2000, d: '2026-12-03', f: 'Pix' });
+gDoc4.falta = 0; delete gDoc4.rc; delete gDoc4.re;
+mudarEndereco('#gerador-edd=' + codificar(pacote4));
+check(resumo() === 'Vai entrar nas suas finanças pessoais: 1 recibo novo (R$ 2.000,00), 1 lançamento atualizado, 1 baixa daqui trocada pelo recibo do gerador.', 'Quitação feita no gerador depois da baixa: resumo (' + resumo() + ')');
+act(() => botaoDoCartao('Importar').props.onClick());
+check(!baixasDe(G).length && !por(G + ':falta') && por(G + ':r11') && por(G + ':r11').id === 'edd-' + G + '-r11', 'Fica o recibo de quitação do gerador, sem a baixa daqui');
+
+// Pedido inteiro com baixa aqui, e o gerador aumenta o pedido: a conta nova não repete o id da baixa
+const K = 'f0000000000000kk';
+const pacote5 = JSON.parse(JSON.stringify(pacote4));
+pacote5.docs.push({ id: K, n: '1270', tp: 'Pedido', c: 'Karina Dias', v: 800, dt: '2026-12-02', r: [], falta: 800 });
+mudarEndereco('#gerador-edd=' + codificar(pacote5));
+act(() => botaoDoCartao('Importar').props.onClick());
+clicar('Quem me deve');
+abrirBaixa('Pedido nº 1270');
+confirmarJanela();
+check(baixasDe(K).length === 1 && baixasDe(K)[0].eddParte === 'total' && esp(baixasDe(K)[0].description) === 'Pedido nº 1270 (pagamento, Pix, baixa no EddFinança)', 'Pedido sem entrada pago de uma vez: "pagamento"');
+const pacote6 = JSON.parse(JSON.stringify(pacote5));
+pacote6.docs.find(d => d.id === K).falta = 1000;
+mudarEndereco('#gerador-edd=' + codificar(pacote6));
+check(resumo() === 'Vai entrar nas suas finanças pessoais: 1 valor a receber (R$ 200,00).', 'Pedido aumentou no gerador: só a diferença volta a faltar (' + resumo() + ')');
+act(() => botaoDoCartao('Importar').props.onClick());
+const ids = lsTrans().map(t => String(t.id));
+const novaK = por(K + ':falta');
+check(new Set(ids).size === ids.length && novaK && novaK.id !== 'edd-' + K + '-falta' && novaK.amount === 200 && esp(novaK.description) === 'Pedido nº 1270 · já recebeu R$ 800,00 · falta R$ 200,00' && baixasDe(K).length === 1,
+  'A conta nova tem outro id e diz o que já veio (' + (novaK && novaK.id + ' · ' + esp(novaK.description)) + ')');
+
+// Apagar a baixa: o valor volta para a conta
+clicar('Extrato');
+const lixo = root.root.findAll(n => n.type === 'button' && n.props['aria-label'] === 'Excluir ' + baixasDe(K)[0].description)[0];
+confirmarSempre(() => act(() => lixo.props.onClick()));
+check(esp(perguntas[perguntas.length - 1]).startsWith('Apagar esta baixa de pedido do gerador?') && !baixasDe(K).length && por(K + ':falta').amount === 1000 && esp(por(K + ':falta').description) === 'Pedido nº 1270 · sem entrada · falta receber',
+  'Apagada a baixa, o valor volta para a conta (' + esp(por(K + ':falta').description) + ')');
+
+// Baixa maior que o recibo que veio do gerador: ela diminui (e a taxa do cartão é refeita)
+const M = 'f0000000000000mm';
+const baixaM = { id: 77, type: 'receita', category: 'Vendas', amount: 2817.3, date: '2026-12-01', aConfirmar: false, confirmadoEm: '2026-12-01', devedor: 'Marta', eddBaixa: M, eddBruto: 3000, eddBaixaRc: 0, eddParte: 'total', eddRotulo: 'Pedido nº 1280', eddForma: 'Cartão de crédito', eddParcelas: 3, eddTaxa: 6.09 };
+const pacoteM = ctx.lerPacoteEdd(codificar({ app: 'gerador-edd', v: 1, em: '2026-12-02T18:00:00.000Z', de: '2026-11-01', docs: [{ id: M, n: '1280', tp: 'Pedido', c: 'Marta', v: 3000, dt: '2026-11-30', r: [{ id: 'r1', p: 'entrada', v: 1000, d: '2026-12-01', f: 'Pix' }], falta: 2000, rc: 1000, re: 1000 }] }));
+const planoM = ctx.planoEdd([baixaM], pacoteM, '2026-12-02');
+const mudouM = planoM.baixasAlteradas[0];
+check(!planoM.baixasTiradas.length && mudouM && mudouM.d.eddBruto === 2000 && mudouM.d.amount === 1878.2 && mudouM.d.eddBaixaRc === 1000 && esp(mudouM.d.description) === 'Pedido nº 1280 (pagamento, Cartão de crédito 3x, taxa R$ 121,80, baixa no EddFinança)',
+  'Baixa de 3.000 e recibo de 1.000 no gerador: a baixa fica com 2.000 (' + (mudouM && [mudouM.d.eddBruto, mudouM.d.amount].join(' ')) + ')');
+check(!planoM.novos.some(d => d.aConfirmar) && planoM.novos.length === 1 && esp(ctx.resumoPlanoEdd(planoM)) === '1 recibo novo (R$ 1.000,00), 1 baixa daqui trocada pelo recibo do gerador', 'Nada volta a faltar, e o resumo conta a troca (' + ctx.resumoPlanoEdd(planoM) + ')');
+
 process.exit(process.exitCode || 0);
