@@ -1,7 +1,7 @@
 # Notas do projeto EddFinança (leia antes de mexer)
 
 Este arquivo existe para que qualquer computador ou sessão do Claude saiba em que pé o app está.
-**Sempre atualize este arquivo quando publicar algo.** Última atualização: 03/12/2026.
+**Sempre atualize este arquivo quando publicar algo.** Última atualização: 04/12/2026.
 
 ## O que é
 - App de finanças pessoais em **um único arquivo** `index.html` (React 18 + Babel no navegador, Tailwind e Lucide por CDN).
@@ -52,6 +52,13 @@ Este arquivo existe para que qualquer computador ou sessão do Claude saiba em q
   - Desfazer (selo **desfazer** ou apagar a baixa no extrato) devolve o valor para Quem me deve. Na gestão compartilhada, só o dono desfaz ou apaga baixas (as regras não deixam o convidado apagar).
   - O gerador continua mostrando o pedido em **Falta receber** até alguém fazer o recibo lá: sem servidor, o EddFinança não consegue mexer no gerador.
   - Teste: `node testes/gerador-edd.cjs <index.html sem FIREBASE_CONFIG>` (seção 9 é a baixa).
+- **04/12:** pedido do Eduardo: **categorias de empresa** (para a conta da loja).
+  - Botão **Usar categorias de empresa** no Planejamento, no quadro de saídas, ao lado de "Nova categoria de gasto". Só aparece para quem pode gerenciar (o dono). Pergunta antes e cria de uma vez as que faltam (`CATEGORIAS_EMPRESA`): saídas Fornecedores e materiais, Aluguel, Água, luz e internet, Salários e comissões, Instalação e fretes, Impostos, Tarifas do banco e da maquininha, Marketing, Retirada do dono; entradas Serviços e manutenção, Rendimentos.
+  - Entram como categorias criadas, já com `confirmada: true` (não aparece "estas categorias continuam?"). Nome que já existe em qualquer grupo fica como está; a que tinha ficado só num mês (`ate`) volta a valer. O botão some quando não falta nenhuma. O histórico anota "Adicionou categorias de empresa". Os lançamentos que já existiam não mudam de categoria.
+  - `PALAVRAS_EMPRESA` vem antes das outras palavras no extrato OFX (`categoriaOfx`) e no lançamento rápido, mas só vale para quem tem a categoria: Enel vai para Água, luz e internet, tarifa do banco para Tarifas, aluguel para Aluguel. Nas contas pessoais nada muda.
+  - Lançamento rápido: frase com "paguei", "gastei" ou "comprei" é sempre saída ("paguei 640 de comissão" virava ganho).
+  - Nome com mais de 30 letras que já existia (ex.: "Tarifas do banco e da maquininha") pode ter o valor ajustado sem trocar o nome.
+  - Teste: `node testes/categorias-empresa.cjs <index.html sem FIREBASE_CONFIG>`.
 - **03/12 (noite):** pedido do Eduardo: **importar o extrato do banco (arquivo OFX)**.
   - Botão **Importar extrato do banco (OFX)** no Extrato (embaixo dos filtros) e no menu, junto do backup. O arquivo é lido só no aparelho (`textoDoOfx`, `lerOfx`): OFX de conta corrente e de cartão, em SGML ou XML, UTF-8, Windows-1252 ou UTF-16. Valor com vírgula ou com ponto.
   - Antes de entrar, a janela **Extrato do banco · <banco>** mostra cada lançamento com a categoria sugerida (`categoriaOfx`: palavras como Cielo, Enel, Uber, e a categoria de um lançamento importado antes com a mesma descrição). Dá para desmarcar e trocar a categoria. Nada muda até tocar em **Importar N**.
