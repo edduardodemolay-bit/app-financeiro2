@@ -158,6 +158,7 @@
     const Plus = createIcon('plus');
     const Minus = createIcon('minus');
     const Sliders = createIcon('sliders');
+    const Briefcase = createIcon('briefcase');
     const ShoppingBag = createIcon('shopping-bag');
     const CalendarIcon = createIcon('calendar');
     const ChevronLeft = createIcon('chevron-left');
@@ -585,6 +586,21 @@
       ['Educação', ['escola', 'curso', 'faculdade', 'livro', 'livros', 'mensalidade', 'matricula', 'material escolar', 'caderno', 'uniforme', 'apostila', 'aula', 'aulas', 'ingles', 'vestibular']],
       ['Lazer', ['cinema', 'show', 'ingresso', 'teatro', 'bar', 'balada', 'festa', 'viagem', 'hotel', 'pousada', 'praia', 'parque', 'netflix', 'spotify', 'prime video', 'globoplay', 'disney', 'hbo', 'youtube premium', 'jogo', 'game', 'playstation', 'xbox', 'steam', 'passeio', 'cerveja', 'streaming']]
     ];
+    // Categorias de empresa: só valem para quem usa essas categorias, e vêm antes das outras palavras
+    // (numa conta de empresa, "aluguel" vai para Aluguel e não para Moradia)
+    const PALAVRAS_EMPRESA = [
+      ['Tarifas do banco e da maquininha', ['tarifa', 'tarifas', 'tar', 'cesta de servicos', 'pacote de servicos', 'pacote servicos', 'anuidade', 'maquininha', 'cielo', 'redecard', 'getnet', 'stone', 'pagseguro', 'pagbank', 'sumup', 'safrapay', 'infinitepay']],
+      ['Aluguel', ['aluguel', 'locacao', 'imobiliaria']],
+      ['Água, luz e internet', ['enel', 'coelce', 'cagece', 'neoenergia', 'coelba', 'celpe', 'cosern', 'equatorial', 'energisa', 'cemig', 'copel', 'light', 'sabesp', 'cedae', 'compesa', 'embasa', 'caesb', 'brisanet', 'claro', 'vivo', 'tim', 'net servicos', 'energia', 'luz', 'agua', 'internet', 'telefone']],
+      ['Impostos', ['imposto', 'impostos', 'simples nacional', 'pgdas', 'darf', 'gps', 'inss', 'icms', 'iss', 'issqn', 'iptu', 'receita federal', 'sefaz', 'tributo', 'tributos']],
+      ['Salários e comissões', ['salario', 'salarios', 'folha', 'folha de pagamento', 'comissao', 'comissoes', 'funcionario', 'funcionaria', 'fgts', 'ferias', 'decimo terceiro', 'vale transporte']],
+      ['Instalação e fretes', ['frete', 'fretes', 'transportadora', 'instalador', 'instaladora', 'instalacao', 'montador', 'carreto', 'motoboy', 'correios', 'sedex', 'jadlog', 'loggi', 'lalamove']],
+      ['Fornecedores e materiais', ['fornecedor', 'fornecedores', 'material', 'materiais', 'mercadoria', 'mercadorias', 'insumo', 'insumos', 'tecido', 'tecidos', 'distribuidora', 'atacadista']],
+      ['Marketing', ['marketing', 'anuncio', 'anuncios', 'publicidade', 'propaganda', 'facebk', 'facebook', 'instagram', 'google ads', 'meta ads', 'impulsionamento', 'grafica', 'panfleto', 'panfletos', 'outdoor']],
+      ['Retirada do dono', ['retirada', 'pro labore', 'prolabore']],
+      ['Serviços e manutenção', ['manutencao', 'conserto', 'reparo', 'visita tecnica', 'mao de obra']],
+      ['Rendimentos', ['rendimento', 'rendimentos', 'rend pago', 'juros']]
+    ];
     const PALAVRAS_RECEITA = ['recebi', 'recebemos', 'ganhei', 'entrou', 'caiu', 'vendi', 'venda', 'vendeu', 'salario', 'pix recebido', 'me pagou', 'me pagaram', 'pagaram', 'me mandou', 'me mandaram', 'me passou', 'me transferiu', 'me deu', 'me deram', 'depositaram', 'depositou', 'reembolso', 'rendimento', 'rendeu', 'renda', 'lucro', 'comissao', 'freela', 'bico', 'gorjeta', 'cashback', 'adiantamento'];
     const PALAVRAS_DESPESA = ['conta de', 'aluguel', 'luz', 'agua', 'internet', 'condominio', 'mensalidade', 'boleto', 'fatura', 'iptu', 'ipva', 'parcela', 'prestacao', 'financiamento', 'seguro', 'assinatura', 'plano de'];
     const contemPalavra = (texto, palavra) => new RegExp('(^|[^a-z0-9])' + palavra.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '($|[^a-z0-9])').test(texto);
@@ -674,9 +690,10 @@
       if (!achado || isNaN(valor) || valor <= 0) return null;
       apagar(achado.index, achado.index + achado[0].length);
 
-      // Tipo
+      // Tipo ("paguei", "gastei", "comprei" é sempre saída: "paguei a comissão do vendedor" não é ganho)
       let type = 'gasto';
-      if (PALAVRAS_RECEITA.some(p => contemPalavra(t, p))) type = 'receita';
+      const saidaClara = ['paguei', 'pagamos', 'gastei', 'gastamos', 'comprei', 'compramos', 'torrei'].some(p => contemPalavra(t, p));
+      if (!saidaClara && PALAVRAS_RECEITA.some(p => contemPalavra(t, p))) type = 'receita';
       else if (PALAVRAS_DESPESA.some(p => contemPalavra(t, p))) type = 'despesa';
 
       // Data: "ontem", "anteontem", "semana passada", "na sexta", "dia 5", "dia 5 de setembro"
@@ -715,7 +732,7 @@
       const temPalavra = (p) => contemPalavra(resto, p) || contemPalavra(resto, p + 's') || (p.endsWith('s') && contemPalavra(resto, p.slice(0, -1)));
       let category = lista.find(c => c !== 'Outros' && temPalavra(semAcento(c)));
       if (!category) {
-        const achada = PALAVRAS_CATEGORIA.find(([cat, palavras]) => lista.includes(cat) && palavras.some(temPalavra));
+        const achada = [...PALAVRAS_EMPRESA, ...PALAVRAS_CATEGORIA].find(([cat, palavras]) => lista.includes(cat) && palavras.some(temPalavra));
         category = achada ? achada[0] : 'Outros';
       }
 
@@ -735,6 +752,12 @@
     const CATEGORIAS_ENTRADA = ['Salário', 'Vendas', 'Outros'];
     const CATEGORIAS_SAIDA = ['Alimentação', 'Transporte', 'Moradia', 'Lazer', 'Saúde', 'Educação', 'Outros'];
     const CATEGORIA_PADRAO = { receita: 'Salário', despesa: 'Moradia', gasto: 'Alimentação' };
+    // Categorias de empresa (botão "Usar categorias de empresa" no Planejamento). Entram como categorias criadas,
+    // já valendo nos próximos meses; dá para renomear ou excluir cada uma depois.
+    const CATEGORIAS_EMPRESA = {
+      saida: ['Fornecedores e materiais', 'Aluguel', 'Água, luz e internet', 'Salários e comissões', 'Instalação e fretes', 'Impostos', 'Tarifas do banco e da maquininha', 'Marketing', 'Retirada do dono'],
+      entrada: ['Serviços e manutenção', 'Rendimentos']
+    };
     // Categorias que a pessoa cria no Planejamento entram antes de "Outros"
     const montarCategorias = (padrao, extras) => [...padrao.filter(c => c !== 'Outros'), ...(extras || []), 'Outros'];
     // O valor planejado de ganhos fica numa chave própria, porque "Outros" existe nos dois grupos
@@ -1053,7 +1076,7 @@
       const tem = (p) => contemPalavra(t, p);
       let categoria = lista.find(c => c !== 'Outros' && tem(semAcento(c).replace(/[^a-z0-9]+/g, ' ').trim()));
       if (!categoria) {
-        const achada = [...PALAVRAS_EXTRATO, ...PALAVRAS_CATEGORIA].find(([cat, palavras]) => lista.includes(cat) && palavras.some(p => !/^\d+$/.test(p) && tem(p)));
+        const achada = [...PALAVRAS_EMPRESA, ...PALAVRAS_EXTRATO, ...PALAVRAS_CATEGORIA].find(([cat, palavras]) => lista.includes(cat) && palavras.some(p => !/^\d+$/.test(p) && tem(p)));
         categoria = achada ? achada[0] : 'Outros';
       }
       const fixa = !entrada && (FIXAS_EXTRATO.some(tem) || PALAVRAS_DESPESA.some(tem));
@@ -2286,6 +2309,18 @@
       // "Metas" (aportes) fica fora do planejamento: é dinheiro guardado, não gasto
       const categoriasDeGastos = catDoMes('saida', mesSelecionado);
       const categoriasDeGanhos = catDoMes('entrada', mesSelecionado);
+      // Categorias de empresa que ainda faltam: "novas" são criadas; "voltam" eram criadas e tinham ficado só num mês.
+      // Nome que já existe em qualquer grupo (inclusive as que vêm no app) fica como está.
+      const empresaFaltando = (() => {
+        const usados = [...catEntrada, ...catSaida, 'Metas'].map(c => c.toLowerCase());
+        const novas = [], voltam = [];
+        ['saida', 'entrada'].forEach(grupo => CATEGORIAS_EMPRESA[grupo].forEach(nome => {
+          const existente = (categoriasExtras[grupo] || []).find(c => c.toLowerCase() === nome.toLowerCase());
+          if (existente) { if ((categoriasExtras.info[chaveInfo(grupo, existente)] || {}).ate) voltam.push({ grupo, nome: existente }); }
+          else if (!usados.includes(nome.toLowerCase())) novas.push({ grupo, nome });
+        }));
+        return { novas, voltam, total: novas.length + voltam.length };
+      })();
       // Categorias criadas em meses anteriores que ainda esperam resposta: "continua neste mês?"
       const categoriasPerguntar = ['entrada', 'saida'].flatMap(grupo => (categoriasExtras[grupo] || [])
         .filter(cat => { const i = categoriasExtras.info[chaveInfo(grupo, cat)]; return i && i.criadaEm && !i.confirmada && !i.ate && mesSelecionado > i.criadaEm; })
@@ -3175,7 +3210,7 @@
         const podeRenomear = criandoCategoria || ehCategoriaCriada(grupo, categoriaEditando);
         const nome = podeRenomear ? nomeCategoriaEdit.trim().replace(/\s+/g, ' ') : categoriaEditando;
         if (!nome) { setErroCategoria('Dê um nome para a categoria, por exemplo "Pets" ou "Freelance".'); return; }
-        if (nome.length > 30) { setErroCategoria('Use um nome com até 30 letras.'); return; }
+        if (nome.length > 30 && nome !== categoriaEditando) { setErroCategoria('Use um nome com até 30 letras.'); return; }
         // Recriar uma categoria que tinha ficado "só naquele mês" volta a usá-la
         const parada = criandoCategoria && (categoriasExtras[grupo] || []).find(c => c.toLowerCase() === nome.toLowerCase() && (categoriasExtras.info[chaveInfo(grupo, c)] || {}).ate);
         if (parada) {
@@ -3227,6 +3262,26 @@
         const hist = anotar(continua ? 'Manteve categoria nos próximos meses' : 'Deixou categoria só no mês em que criou', cat + (continua ? '' : ' · ' + nomeDoMes(atual.criadaEm)));
         salvarTudoNoDisco({ categoriasExtras: novasExtras, historico: hist });
         exibirNotificacao(continua ? '"' + cat + '" continua nos próximos meses' : '"' + cat + '" fica só em ' + nomeDoMes(atual.criadaEm).toLowerCase());
+      }
+
+      // Botão "Usar categorias de empresa": cria de uma vez as que faltam, já valendo nos próximos meses
+      function usarCategoriasEmpresa() { if (!podeGerenciar) { avisoSoDono(); return; }
+        const { novas, voltam, total } = empresaFaltando;
+        if (!total) return;
+        const nomes = (grupo) => [...novas, ...voltam].filter(x => x.grupo === grupo).map(x => x.nome).join(', ');
+        const pergunta = 'Adicionar as categorias de empresa?\n\n'
+          + (nomes('saida') ? 'Saídas: ' + nomes('saida') + '.\n' : '')
+          + (nomes('entrada') ? 'Entradas: ' + nomes('entrada') + '.\n' : '')
+          + '\nAs categorias que você já tem continuam. Depois dá para renomear ou excluir qualquer uma.';
+        if (!confirm(pergunta)) return;
+        const info = { ...categoriasExtras.info };
+        const novasExtras = { ...categoriasExtras, entrada: [...(categoriasExtras.entrada || [])], saida: [...(categoriasExtras.saida || [])], info };
+        novas.forEach(({ grupo, nome }) => { novasExtras[grupo].push(nome); info[chaveInfo(grupo, nome)] = { criadaEm: mesSelecionado, confirmada: true }; });
+        voltam.forEach(({ grupo, nome }) => { info[chaveInfo(grupo, nome)] = { ...info[chaveInfo(grupo, nome)], confirmada: true, ate: null }; });
+        setCategoriasExtras(novasExtras);
+        const hist = anotar('Adicionou categorias de empresa', [...novas, ...voltam].map(x => x.nome).join(', '));
+        salvarTudoNoDisco({ categoriasExtras: novasExtras, historico: hist });
+        exibirNotificacao(total === 1 ? '1 categoria de empresa adicionada' : total + ' categorias de empresa adicionadas');
       }
 
       function excluirCategoria() { if (!podeGerenciar) { avisoSoDono(); return; }
@@ -4175,7 +4230,7 @@
                               <div style={{ width: `${Math.min(100, pct)}%`, backgroundColor: 'var(--accent)', height: '100%', borderRadius: '999px', transition: 'width 0.3s ease' }}></div>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: 'var(--text-faint)' }}>
-                              {previsto <= 0 ? <span>Toque em "Ajustar" para definir quanto espera receber</span> : (
+                              {previsto <= 0 ? <span>Toque em "{ehCategoriaCriada('entrada', cat) ? 'Editar' : 'Ajustar'}" para definir quanto espera receber</span> : (
                                 <React.Fragment>
                                   <span>{falta > 0 ? 'Falta receber:' : 'Acima do previsto:'}</span>
                                   <strong style={{ color: 'var(--accent-text)' }}>{formatarMoeda(Math.abs(falta))}</strong>
@@ -4194,7 +4249,12 @@
                         <h3 style={{ fontSize: '18px', fontWeight: 'bold', color: 'var(--text-strong)', margin: 0 }}>Planejamento de Saídas por Categoria</h3>
                         <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: '4px 0 0 0' }}>Defina e controle o teto de despesas e gastos das categorias de saída</p>
                       </div>
-                      {podeGerenciar && <button onClick={() => abrirCategoria('saida', null)} style={botaoNovaCategoria}><Plus size={14} /> Nova categoria de gasto</button>}
+                      {podeGerenciar && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                          {empresaFaltando.total > 0 && <button onClick={usarCategoriasEmpresa} style={{ ...botaoNovaCategoria, borderStyle: 'solid', borderColor: 'var(--border-strong)', color: 'var(--text)' }} title="Fornecedores, aluguel, impostos, salários, tarifas e outras categorias de loja"><Briefcase size={14} /> Usar categorias de empresa</button>}
+                          <button onClick={() => abrirCategoria('saida', null)} style={botaoNovaCategoria}><Plus size={14} /> Nova categoria de gasto</button>
+                        </div>
+                      )}
                     </div>
 
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))', gap: '20px' }}>
