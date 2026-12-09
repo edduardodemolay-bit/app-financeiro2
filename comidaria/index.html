@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Self-service Comidaria | Cardápio do dia</title>
+  <meta name="description" content="Monte sua marmita no Self-service Comidaria. Pedidos a partir das 9h, entregas por rotas em Fortaleza. Cardápio atualizado todos os dias.">
+  <meta name="theme-color" content="#7a1f2b">
+  <meta property="og:title" content="Self-service Comidaria">
+  <meta property="og:description" content="Monte sua marmita e peça pelo WhatsApp. Cardápio atualizado todos os dias.">
+  <meta property="og:image" content="https://storage.googleapis.com/prod-cardapio-web/uploads/company/logo/5167/cd2969f7Logo_Vinho_com_ocre.jpeg">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="https://storage.googleapis.com/prod-cardapio-web/uploads/company/logo/5167/thumb_cd2969f7Logo_Vinho_com_ocre.jpeg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+  <header class="hero">
+    <div class="hero-capa" id="capa"></div>
+    <div class="hero-info wrap">
+      <img class="logo" id="logo" alt="Logo Self-service Comidaria">
+      <div>
+        <h1 id="nomeLoja">Self-service Comidaria</h1>
+        <p class="status" id="status"></p>
+        <p class="meta">
+          <span id="cidade"></span> ·
+          <button class="link" id="btnInfo" type="button">Mais informações</button>
+        </p>
+      </div>
+    </div>
+  </header>
+
+  <nav class="barra wrap" aria-label="Categorias">
+    <div class="chips" id="chips"></div>
+    <label class="busca">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4a6 6 0 1 0 3.7 10.7l4.8 4.8 1.4-1.4-4.8-4.8A6 6 0 0 0 10 4zm0 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8z"/></svg>
+      <input id="busca" type="search" placeholder="Buscar no cardápio" autocomplete="off">
+    </label>
+  </nav>
+
+  <main class="wrap layout">
+    <section id="lista" class="lista"></section>
+
+    <aside class="sacola-lateral" id="sacolaLateral" aria-label="Sacola"></aside>
+  </main>
+
+  <footer class="rodape wrap">
+    <p id="rodapeTexto"></p>
+  </footer>
+
+  <!-- Barra fixa da sacola (celular) -->
+  <button class="barra-sacola" id="barraSacola" type="button" hidden>
+    <span class="qtd" id="barraQtd">0</span>
+    <span>Ver sacola</span>
+    <strong id="barraTotal">R$ 0,00</strong>
+  </button>
+
+  <!-- Modal genérico -->
+  <div class="modal" id="modal" hidden>
+    <div class="modal-fundo" data-fechar></div>
+    <div class="modal-caixa" role="dialog" aria-modal="true" aria-labelledby="modalTitulo">
+      <header class="modal-topo">
+        <h2 id="modalTitulo"></h2>
+        <button class="fechar" type="button" data-fechar aria-label="Fechar">×</button>
+      </header>
+      <div class="modal-corpo" id="modalCorpo"></div>
+      <footer class="modal-rodape" id="modalRodape"></footer>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="js/cardapio.js"></script>
+  <script src="js/pix.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

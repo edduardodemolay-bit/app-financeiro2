@@ -1,6 +1,6 @@
 // Service worker: deixa o app abrir offline depois da primeira visita.
 // Para forçar atualização depois de mudar o site, troque o número da versão abaixo.
-const VERSAO = 'edd-financas-v30';
+const VERSAO = 'edd-financas-v31';
 const BASE = ['./', './index.html', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (e) => {
@@ -21,6 +21,8 @@ self.addEventListener('fetch', (e) => {
   // (Os arquivos do Firebase em gstatic.com/firebasejs têm versão fixa e podem ficar guardados,
   //  assim quem já entrou consegue abrir o app sem internet.)
   if (/googleapis\.com|firebaseapp\.com/.test(e.request.url)) return;
+  // O cardápio da Comidaria (/comidaria/) é outro site: nunca passa por este cache.
+  if (new URL(e.request.url).pathname.startsWith('/comidaria/') || (e.request.referrer || '').includes('/comidaria/')) return;
 
   // A página do app busca primeiro na internet (assim a versão nova aparece na hora)
   // e só usa a cópia guardada quando estiver sem conexão.
