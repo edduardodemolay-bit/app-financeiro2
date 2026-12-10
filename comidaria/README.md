@@ -20,20 +20,27 @@ Site estático (HTML + CSS + JavaScript puro), sem build e sem servidor: é só 
 - Pedido mínimo, feriados/recessos e foto em cada opção
 - Link direto para um produto: `.../comidaria/#marmita-2`
 
+## Painel do administrador e contas
+
+- Painel: `admin.html` (login `edduardo`). Marca o que está em falta, muda preços, horários, feriados,
+  "fechar agora", e mostra os pedidos do dia na hora, com som.
+- Clientes podem criar conta (opcional) e acompanhar os pedidos em **Minha conta**.
+- Hoje roda em **modo de teste** (salva só no navegador). Para valer para todos: `COMO-ATIVAR-PAINEL.md`.
+
 ## Atualizar o cardápio do dia
 
-Tudo fica em **`js/cardapio.js`**:
+Com o Firebase ligado, pelo **painel**. Sem ele, tudo fica em **`js/cardapio.js`** (que também é a reserva):
 
 ```js
 { nome: "Frango à Parmegiana", esgotado: true },   // acabou
 { nome: "Maminha Grelhada", extra: 10 },            // adicional de R$ 10
 ```
 
-Também é lá que ficam horários, WhatsApp, formas de pagamento, pedido mínimo (`pedidoMinimo`, hoje R$ 16), taxa de entrega e chave PIX (`LOJA.pix.chave`, hoje o CNPJ, a mesma do Cardápio Web).
+Também é lá que ficam horários, WhatsApp, formas de pagamento, pedido mínimo (`pedidoMinimo`, hoje R$ 16), taxa de entrega e chave PIX (`loja.pix.chave`, hoje o CNPJ, a mesma do Cardápio Web).
 
 ### Feriados e recessos
 
-Em `LOJA.datasEspeciais` (formato `AAAA-MM-DD`):
+Em `loja.datasEspeciais` (ou pelo painel, aba Funcionamento) (formato `AAAA-MM-DD`):
 
 ```js
 datasEspeciais: {
@@ -56,8 +63,14 @@ Fora do horário o botão de enviar fica bloqueado. Para testar, abra com `?test
 ```
 index.html        página
 css/style.css     visual (cores vinho e ocre da marca)
-js/cardapio.js    DADOS: loja, horários, produtos, opções
-js/app.js         lógica: montagem, sacola, checkout, WhatsApp
+js/cardapio.js    DADOS: cardápio padrão (loja, horários, listas de opções, marmitas)
+js/modelo.js      lógica comum ao site e ao painel (montar cardápio, horários, status)
+js/nuvem.js       Firebase (login, pedidos, cardápio na nuvem) e o modo de teste
+js/firebase-config.js  configuração do Firebase (null = modo de teste)
+js/app.js         site: montagem, sacola, checkout, WhatsApp, conta do cliente
+admin.html        painel do administrador (js/admin.js, css/admin.css)
+firestore.rules   regras de segurança do Firebase
+testes/           testes das regras
 js/pix.js         gerador do PIX copia e cola (BR Code) + QR
 img/              logo, capa e foto da marmita
 img/itens/        fotos de cada opção (guarnições, misturas, saladas, sobremesas)

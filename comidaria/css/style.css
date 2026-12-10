@@ -56,6 +56,14 @@ img { display: block; max-width: 100%; }
 .status.aberto { color: var(--verde); }
 .status.fechado { color: #a87400; }
 
+.hero { position: relative; }
+.btn-conta {
+  position: absolute; top: 12px; right: max(12px, calc((100% - 1120px) / 2)); z-index: 5;
+  border: 0; border-radius: 999px; padding: 8px 16px; font-weight: 600; font-size: .9rem;
+  background: rgba(255,255,255,.94); color: var(--vinho); box-shadow: var(--sombra);
+}
+.btn-conta.logado { background: var(--vinho); color: #fff; }
+
 /* ---------- Barra categorias / busca ---------- */
 .barra {
   position: sticky; top: 0; z-index: 10;
@@ -256,6 +264,31 @@ textarea:focus, .campo input:focus, .campo select:focus { outline: 2px solid var
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
 .rodape { border-top: 1px solid var(--linha); padding: 22px 0 110px; color: var(--suave); font-size: .82rem; text-align: center; line-height: 1.6; }
+
+/* Conta do cliente */
+.conta { padding: 16px 18px; }
+.conta h4 { margin: 16px 0 8px; }
+.ola { margin: 0; }
+.ola small { display: block; color: var(--suave); }
+.meus-pedidos { display: grid; gap: 8px; }
+.meu-pedido { border: 1px solid var(--linha); border-radius: 12px; padding: 10px 12px; }
+.meu-pedido .linha1 { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.meu-pedido .sub { color: var(--suave); font-size: .85rem; margin-top: 3px; }
+.meu-pedido .link { font-size: .85rem; margin-top: 6px; }
+.st { font-size: .75rem; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: var(--fundo); border: 1px solid var(--linha); white-space: nowrap; }
+.st-novo { background: #fff6dd; border-color: #f0d68a; color: #7a5a00; }
+.st-preparo { background: #e8f1ff; border-color: #b9d2fb; color: #1d4f9c; }
+.st-saiu, .st-pronto { background: #efe8ff; border-color: #d1c0fb; color: #4b2b9c; }
+.st-entregue { background: #e6f6ec; border-color: #b4e2c4; color: #1f6b3d; }
+.st-cancelado { background: #fdeaea; border-color: #f3c0c0; color: #a33; }
+.meus-dados { margin-top: 16px; border: 1px solid var(--linha); border-radius: 12px; }
+.meus-dados summary { cursor: pointer; padding: 12px 14px; font-weight: 600; }
+.meus-dados .form { padding-top: 0; }
+.conta-acoes { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 16px; }
+.link.perigo { color: #a33; }
+.btn-google { gap: 10px; }
+.ou { display: flex; align-items: center; gap: 10px; color: var(--suave); font-size: .85rem; }
+.ou::before, .ou::after { content: ""; flex: 1; border-top: 1px solid var(--linha); }
 
 /* ---------- Responsivo ---------- */
 @media (max-width: 900px) {

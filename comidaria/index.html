@@ -17,10 +17,11 @@
   <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css">
 </head>
-<body>
+<body class="carregando">
 
   <header class="hero">
     <div class="hero-capa" id="capa"></div>
+    <button class="btn-conta" id="btnConta" type="button" hidden>Entrar</button>
     <div class="hero-cartao wrap">
       <img class="logo" id="logo" src="img/logo.jpg" alt="Logo Self-service Comidaria">
       <h1 id="nomeLoja">Self-service Comidaria</h1>
@@ -42,7 +43,7 @@
   </nav>
 
   <main class="wrap layout">
-    <section id="lista" class="lista"></section>
+    <section id="lista" class="lista"><p class="vazio">Carregando o cardápio do dia…</p></section>
 
     <aside class="sacola-lateral" id="sacolaLateral" aria-label="Sacola"></aside>
   </main>
@@ -73,7 +74,10 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+  <script src="js/firebase-config.js"></script>
   <script src="js/cardapio.js"></script>
+  <script src="js/modelo.js"></script>
+  <script src="js/nuvem.js"></script>
   <script src="js/pix.js"></script>
   <script src="js/app.js"></script>
 </body>

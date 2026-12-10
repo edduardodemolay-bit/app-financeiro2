@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Painel · Self-service Comidaria</title>
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#7a1f2b">
+  <link rel="icon" href="img/logo.jpg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/admin.css">
+</head>
+<body class="admin">
+
+  <header class="adm-topo">
+    <div class="wrap adm-topo-in">
+      <img src="img/logo.jpg" alt="" class="adm-logo">
+      <div class="adm-titulo"><b>Painel</b><span>Self-service Comidaria</span></div>
+      <a class="adm-ver" href="./" target="_blank" rel="noopener">Ver cardápio</a>
+      <button class="adm-sair" id="btnSair" type="button" hidden>Sair</button>
+    </div>
+  </header>
+
+  <div class="adm-teste wrap" id="avisoTeste" hidden>
+    <b>Modo de teste:</b> o que você muda aqui fica salvo só <b>neste navegador</b>.
+    Para valer para todos os clientes, é preciso ligar o Firebase (veja COMO-ATIVAR-PAINEL.md).
+  </div>
+
+  <!-- Login -->
+  <main class="wrap adm-login" id="telaLogin" hidden>
+    <form class="adm-cartao" id="formLogin" novalidate>
+      <h1>Entrar no painel</h1>
+      <p class="nota" style="text-align:left">Só para o administrador do restaurante.</p>
+      <div class="campo"><label for="lUsuario">Usuário</label><input id="lUsuario" autocomplete="username" autocapitalize="none" spellcheck="false"></div>
+      <div class="campo"><label for="lSenha">Senha</label><input id="lSenha" type="password" autocomplete="current-password"></div>
+      <p class="erro-msg" id="erroLogin" hidden></p>
+      <button class="btn" type="submit" id="btnLogin">Entrar</button>
+    </form>
+  </main>
+
+  <!-- Conta logada mas sem permissão (Firebase) -->
+  <main class="wrap adm-login" id="telaSemPermissao" hidden>
+    <div class="adm-cartao">
+      <h1>Sem permissão</h1>
+      <p>Esta conta entrou, mas não é administradora do painel.</p>
+      <p class="nota" style="text-align:left">Para liberar, no Firebase: Firestore Database &gt; coleção <b>comidariaAdmins</b> &gt; documento com o código abaixo.</p>
+      <code class="uid" id="uidConta"></code>
+      <button class="btn claro" type="button" id="btnSairSemPerm">Sair</button>
+    </div>
+  </main>
+
+  <!-- Painel -->
+  <main class="wrap adm-painel" id="telaPainel" hidden>
+    <nav class="adm-abas" role="tablist">
+      <button type="button" class="aba ativa" data-aba="pedidos">Pedidos <span class="bolinha" id="contNovos" hidden></span></button>
+      <button type="button" class="aba" data-aba="cardapio">Cardápio</button>
+      <button type="button" class="aba" data-aba="funcionamento">Funcionamento</button>
+      <button type="button" class="aba" data-aba="clientes">Clientes</button>
+    </nav>
+
+    <section class="adm-sec" id="sec-pedidos"></section>
+    <section class="adm-sec" id="sec-cardapio" hidden></section>
+    <section class="adm-sec" id="sec-funcionamento" hidden></section>
+    <section class="adm-sec" id="sec-clientes" hidden></section>
+  </main>
+
+  <!-- Barra de salvar -->
+  <div class="adm-salvar" id="barraSalvar" hidden>
+    <span>Você tem alterações não salvas</span>
+    <button class="btn claro" type="button" id="btnDescartar">Desfazer</button>
+    <button class="btn" type="button" id="btnSalvar">Salvar e publicar</button>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="js/firebase-config.js"></script>
+  <script src="js/cardapio.js"></script>
+  <script src="js/modelo.js"></script>
+  <script src="js/nuvem.js"></script>
+  <script src="js/admin.js"></script>
+</body>
+</html>

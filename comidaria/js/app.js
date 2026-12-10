@@ -1,8 +1,10 @@
 (function () {
   "use strict";
 
-  const L = window.LOJA;
-  const C = window.CARDAPIO;
+  const CM = window.Comidaria;
+  const N = window.Nuvem;
+  let L, C;                       // loja e categorias, montadas a partir do cardápio (nuvem ou arquivo)
+  function usarModelo(modelo) { const m = CM.montar(modelo); L = m.LOJA; C = m.CARDAPIO; }
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const brl = (v) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -15,49 +17,14 @@
     set(k, v) { try { localStorage.setItem("comidaria:" + k, JSON.stringify(v)); } catch { /* sem storage */ } }
   };
 
+  let pararPedidos = null;   // para de ouvir "Meus pedidos" quando a janela fecha
   let sacola = store.get("sacola", []);
   const salvarSacola = () => store.set("sacola", sacola);
 
   /* ---------------- horário (fuso de Fortaleza) ---------------- */
-  const DIAS = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
-  const minutos = (hhmm) => { const [h, m] = hhmm.split(":").map(Number); return h * 60 + m; };
-
-  function agora() {
-    const p = Object.fromEntries(
-      new Intl.DateTimeFormat("en-US", { timeZone: "America/Fortaleza", weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
-        .formatToParts(new Date()).map((x) => [x.type, x.value])
-    );
-    const dia = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(p.weekday);
-    return { dia, min: Number(p.hour) * 60 + Number(p.minute) };
-  }
-
-  // Horário de um dia (i = 0 hoje, 1 amanhã...), já considerando LOJA.datasEspeciais
-  function diaInfo(i) {
-    const d = new Date(Date.now() + i * 864e5);
-    const iso = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Fortaleza" }).format(d);
-    const wd = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
-      .indexOf(new Intl.DateTimeFormat("en-US", { timeZone: "America/Fortaleza", weekday: "short" }).format(d));
-    const esp = (L.datasEspeciais || {})[iso];
-    return { dia: wd, h: esp ? esp.horario : L.horarios[wd], motivo: esp ? esp.motivo : "" };
-  }
-
-  function status() {
-    const { min } = agora();
-    const hoje = diaInfo(0);
-    const h = hoje.h;
-    if (h && min >= minutos(h[0]) && min < minutos(h[1])) {
-      return { aberto: true, texto: `Aberto agora · recebendo pedidos até ${h[1].replace(":", "h")}` };
-    }
-    const fechado = hoje.motivo && !h ? `Fechado hoje (${hoje.motivo})` : "Fechado";
-    for (let i = 0; i < 31; i++) {
-      const { dia: d, h: hd } = diaInfo(i);
-      if (!hd) continue;
-      if (i === 0 && min >= minutos(hd[0])) continue;
-      const quando = i === 0 ? "hoje" : i === 1 ? "amanhã" : i < 7 ? DIAS[d].toLowerCase() : "em breve";
-      return { aberto: false, texto: `${fechado} · abrimos ${quando} às ${hd[0].replace(":", "h")}` };
-    }
-    return { aberto: false, texto: fechado };
-  }
+  const DIAS = CM.DIAS;
+  const agora = CM.agora;
+  const status = () => CM.status(L);
 
   /* ---------------- cabeçalho ---------------- */
   function montarCabecalho() {
@@ -75,6 +42,9 @@
       `${esc(L.nome)} · ${new Date().getFullYear()}<br>CNPJ ${esc(L.cnpj)} · ${esc(L.telefoneExibicao)} · ` +
       `<a href="https://instagram.com/${esc(L.instagram)}" target="_blank" rel="noopener">@${esc(L.instagram)}</a>`;
     $("#btnInfo").onclick = abrirInfo;
+    const bc = $("#btnConta");
+    bc.hidden = !N.ligada;
+    bc.onclick = abrirConta;
   }
 
   /* ---------------- cardápio ---------------- */
@@ -158,6 +128,8 @@
   const modal = $("#modal");
   function abrirModal(titulo, corpo, rodape = "") {
     $("#modalTitulo").textContent = titulo;
+    delete $("#modalTitulo").dataset.conta;
+    if (typeof pararPedidos === "function") { pararPedidos(); pararPedidos = null; }
     $("#modalCorpo").innerHTML = corpo;
     $("#modalRodape").innerHTML = rodape;
     $("#modalRodape").hidden = !rodape;
@@ -167,6 +139,8 @@
   }
   function fecharModal() {
     modal.hidden = true;
+    delete $("#modalTitulo").dataset.conta;
+    if (typeof pararPedidos === "function") { pararPedidos(); pararPedidos = null; }
     document.body.style.overflow = "";
     if (location.hash) history.replaceState(null, "", location.pathname + location.search);
   }
@@ -405,7 +379,8 @@
     const st = status();
     const falta = (L.pedidoMinimo || 0) - subtotal();
     const podePedir = (st.aberto || MODO_TESTE) && falta <= 0;
-    const cli = store.get("cliente", {});
+    const cli = { ...store.get("cliente", {}), ...(perfilCache || {}) };
+    if (N.ligada) N.preparar().catch(() => {});   // deixa o Firebase pronto para salvar o pedido
     const opPag = L.pagamentos.map((p) => `<option ${cli.pagamento === p ? "selected" : ""}>${esc(p)}</option>`).join("");
 
     const corpo = `
@@ -483,13 +458,17 @@
       }
       store.set("cliente", { ...dados, troco: "" });
       enviarWhatsApp(dados);
+      if (contaAtual) {
+        perfilCache = { nome: dados.nome, fone: dados.fone, rua: dados.rua, num: dados.num, bairro: dados.bairro, ref: dados.ref };
+        N.salvarPerfil(perfilCache).catch(() => {});
+      }
     };
   }
 
   function montarMensagem(d) {
     const total = subtotal() + (L.taxaEntrega || 0);
     const linhas = [];
-    linhas.push(`*NOVO PEDIDO - ${L.nome}*`);
+    linhas.push(`*NOVO PEDIDO #${d.codigo} - ${L.nome}*`);
     linhas.push("");
     linhas.push(`*Cliente:* ${d.nome}`);
     linhas.push(`*WhatsApp:* ${d.fone}`);
@@ -520,6 +499,7 @@
   }
 
   function enviarWhatsApp(d) {
+    d.codigo = CM.codigoPedido();
     const msg = montarMensagem(d);
     const url = `https://wa.me/${L.whatsapp}?text=${encodeURIComponent(msg)}`;
     const total = subtotal() + (L.taxaEntrega || 0);
@@ -528,6 +508,23 @@
     const janela = window.open(url, "_blank");
     if (janela) janela.opener = null;
     else location.href = url;
+
+    if (N.ligada) {
+      const doc = {
+        codigo: d.codigo,
+        dia: CM.hojeISO(),
+        cliente: { nome: d.nome.slice(0, 80), fone: d.fone.slice(0, 30) },
+        tipo: d.tipo,
+        pagamento: d.pagamento,
+        troco: d.pagamento === "Dinheiro" ? (d.troco || "").slice(0, 20) : "",
+        itens: sacola.map((i) => ({ nome: i.nome, qtd: i.qtd, unit: i.unit, escolhas: i.escolhas, obs: i.obs || "" })),
+        subtotal: subtotal(),
+        taxaEntrega: L.taxaEntrega == null ? null : L.taxaEntrega,
+        total
+      };
+      if (d.tipo === "entrega") doc.endereco = { rua: d.rua.slice(0, 120), num: d.num.slice(0, 20), bairro: d.bairro.slice(0, 80), ref: d.ref.slice(0, 140) };
+      N.criarPedido(doc).catch((e) => console.warn("Pedido não foi salvo na nuvem:", e));
+    }
 
     const usarPix = d.pagamento === "Pix" && L.pix.chave;
     const codigo = usarPix
@@ -540,7 +537,8 @@
 
     abrirModal("Pedido enviado!", `
       <div class="pix">
-        <p>Seu pedido abriu no WhatsApp. <b>Confirme o envio da mensagem</b> por lá para o pedido chegar até nós.</p>
+        <p>Pedido <b>#${esc(d.codigo)}</b>. Ele abriu no WhatsApp: <b>confirme o envio da mensagem</b> por lá para o pedido chegar até nós.</p>
+        ${contaAtual ? `<p class="nota">Você acompanha o andamento em <b>Minha conta › Meus pedidos</b>.</p>` : ""}
         ${usarPix ? `
           <h3>Pague com Pix</h3>
           <div id="qr"></div>
@@ -569,6 +567,7 @@
     abrirModal(L.nome, `
       <div class="info">
         ${L.sobre.map((s) => `<p>${esc(s)}</p>`).join("")}
+        ${L.pausa && L.pausa.ativo ? `<div class="aviso"><b>Fechado agora.</b> ${esc(L.pausa.motivo || "")}</div>` : ""}
         <h4>Horário de pedidos</h4>
         <table>${ordem.map((d) => `<tr class="${d === dia ? "hoje" : ""}"><td>${DIAS[d]}</td><td>${L.horarios[d] ? `${L.horarios[d][0]} às ${L.horarios[d][1]}` : "Fechado"}</td></tr>`).join("")}</table>
         <h4>Formas de pagamento</h4>
@@ -579,15 +578,187 @@
       </div>`);
   }
 
+  /* ---------------- conta do cliente ---------------- */
+  let contaAtual = null;     // usuário do Firebase (ou null)
+  let perfilCache = null;    // cadastro do cliente (nome, WhatsApp, endereço)
+
+  function ligarConta() {
+    if (!N.ligada) return;
+    N.aoMudarConta(async (u) => {
+      const trocou = (u && u.uid) !== (contaAtual && contaAtual.uid);
+      contaAtual = u;
+      $("#btnConta").textContent = u ? "Minha conta" : "Entrar";
+      $("#btnConta").classList.toggle("logado", !!u);
+      if (trocou) perfilCache = null;
+      if (u) {
+        try {
+          const p = await N.lerPerfil();
+          // não apaga um cadastro que acabou de ser salvo (ao criar a conta)
+          if (p && contaAtual && contaAtual.uid === u.uid) perfilCache = p;
+        } catch { /* */ }
+      }
+      if (!modal.hidden && $("#modalTitulo").dataset.conta) abrirConta();
+    }).catch(() => {});
+  }
+
+  function abrirConta() {
+    if (!N.ligada) return;
+    if (pararPedidos) { pararPedidos(); pararPedidos = null; }
+    if (!contaAtual) return telaEntrar("entrar");
+    const nome = (perfilCache && perfilCache.nome) || contaAtual.displayName || "";
+    const p = perfilCache || {};
+    const e = p.endereco || {};
+    abrirModal("Minha conta", `
+      <div class="conta">
+        <p class="ola">Olá${nome ? ", <b>" + esc(nome.split(" ")[0]) + "</b>" : ""}! <small>${esc(contaAtual.email || "")}</small></p>
+        <h4>Meus pedidos</h4>
+        <div id="meusPedidos" class="meus-pedidos"><p class="nota">Carregando…</p></div>
+        <details class="meus-dados">
+          <summary>Meus dados (preenchem o pedido sozinhos)</summary>
+          <form class="form" id="formDados" novalidate>
+            <div class="duas">
+              <div class="campo"><label for="dNome">Nome</label><input id="dNome" value="${esc(p.nome || nome)}" autocomplete="name"></div>
+              <div class="campo"><label for="dFone">WhatsApp</label><input id="dFone" type="tel" value="${esc(p.fone || "")}" autocomplete="tel"></div>
+            </div>
+            <div class="duas">
+              <div class="campo"><label for="dRua">Rua</label><input id="dRua" value="${esc(e.rua || "")}"></div>
+              <div class="campo"><label for="dNum">Número</label><input id="dNum" value="${esc(e.num || "")}"></div>
+            </div>
+            <div class="duas">
+              <div class="campo"><label for="dBairro">Bairro</label><input id="dBairro" value="${esc(e.bairro || "")}"></div>
+              <div class="campo"><label for="dRef">Complemento / referência</label><input id="dRef" value="${esc(e.ref || "")}"></div>
+            </div>
+            <button class="btn claro" type="submit">Salvar meus dados</button>
+          </form>
+        </details>
+        <div class="conta-acoes">
+          <button class="link" type="button" id="btnSair">Sair da conta</button>
+          <button class="link perigo" type="button" id="btnExcluir">Excluir minha conta</button>
+        </div>
+      </div>`);
+    $("#modalTitulo").dataset.conta = "1";
+
+    $("#formDados").onsubmit = async (ev) => {
+      ev.preventDefault();
+      const d = { nome: $("#dNome").value.trim(), fone: $("#dFone").value.trim(), rua: $("#dRua").value.trim(), num: $("#dNum").value.trim(), bairro: $("#dBairro").value.trim(), ref: $("#dRef").value.trim() };
+      try { await N.salvarPerfil(d); perfilCache = await N.lerPerfil(); toast("Dados salvos"); }
+      catch (err) { toast(N.msgErro(err)); }
+    };
+    $("#btnSair").onclick = async () => { await N.sair(); fecharModal(); toast("Você saiu da conta"); };
+    $("#btnExcluir").onclick = async () => {
+      if (!confirm("Excluir sua conta e seus dados? Os pedidos já feitos continuam registrados no restaurante.")) return;
+      try { await N.excluirConta(); fecharModal(); toast("Conta excluída"); }
+      catch (err) { alert(N.msgErro(err)); }
+    };
+
+    N.ouvirMeusPedidos((lista) => {
+      const el = $("#meusPedidos");
+      if (!el) return;
+      if (!lista.length) { el.innerHTML = `<p class="nota">Você ainda não fez pedidos com esta conta.</p>`; return; }
+      el.innerHTML = lista.map((p) => {
+        const quando = p.criadoEm && p.criadoEm.toDate ? p.criadoEm.toDate().toLocaleString("pt-BR", { timeZone: "America/Fortaleza", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "agora";
+        return `<div class="meu-pedido">
+          <div class="linha1"><b>#${esc(p.codigo)}</b><span class="st st-${esc(p.status)}">${esc(CM.STATUS_PEDIDO[p.status] || p.status)}</span></div>
+          <div class="sub">${esc(quando)} · ${brl(Number(p.total) || 0)}${p.taxaEntrega == null && p.tipo === "entrega" ? " + entrega" : ""}</div>
+          <div class="sub">${(p.itens || []).map((i) => `${i.qtd}× ${esc(i.nome)}`).join(", ")}</div>
+          <button class="link" type="button" data-repetir="${esc(p.id)}">Pedir de novo</button>
+        </div>`;
+      }).join("");
+      $$("[data-repetir]", el).forEach((b) => b.onclick = () => {
+        const p = lista.find((x) => x.id === b.dataset.repetir);
+        (p.itens || []).forEach((i) => sacola.push({ uid: Date.now() + Math.random(), avulso: !(i.escolhas || []).length, nome: i.nome, unit: i.unit, qtd: i.qtd, escolhas: i.escolhas || [], obs: i.obs || "" }));
+        salvarSacola(); renderSacola(); fecharModal(); toast("Itens colocados na sacola. Confira antes de enviar.");
+      });
+    }, () => { const el = $("#meusPedidos"); if (el) el.innerHTML = `<p class="nota">Não foi possível carregar seus pedidos agora.</p>`; })
+      .then((f) => { pararPedidos = f; }).catch(() => {});
+  }
+
+  function telaEntrar(modo) {
+    const criar = modo === "criar";
+    abrirModal(criar ? "Criar conta" : "Entrar", `
+      <form class="form" id="formEntrar" novalidate>
+        <p class="nota" style="text-align:left;margin:0">A conta é opcional: serve para guardar seus pedidos e preencher seus dados sozinhos.${N.modo === "teste" ? " <b>Versão de teste:</b> a conta fica salva só neste aparelho." : ""}</p>
+        <button class="btn claro btn-google" type="button" id="btnGoogle">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5a5.6 5.6 0 0 1-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.8z"/><path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-2.9l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.1 0-5.8-2.1-6.7-5H1.3v3.1A12 12 0 0 0 12 24z"/><path fill="#FBBC05" d="M5.3 14.3a7.2 7.2 0 0 1 0-4.6V6.6h-4a12 12 0 0 0 0 10.8l4-3.1z"/><path fill="#EA4335" d="M12 4.8c1.8 0 3.3.6 4.6 1.8l3.4-3.4A12 12 0 0 0 1.3 6.6l4 3.1c.9-2.9 3.6-4.9 6.7-4.9z"/></svg>
+          Continuar com Google
+        </button>
+        <div class="ou"><span>ou com e-mail</span></div>
+        ${criar ? `<div class="campo"><label for="eNome">Seu nome</label><input id="eNome" autocomplete="name"></div>
+        <div class="campo"><label for="eFone">WhatsApp</label><input id="eFone" type="tel" inputmode="tel" placeholder="(85) 9 9999-9999" autocomplete="tel"></div>` : ""}
+        <div class="campo"><label for="eEmail">E-mail</label><input id="eEmail" type="email" autocomplete="email"></div>
+        <div class="campo"><label for="eSenha">Senha${criar ? " (mínimo 6 caracteres)" : ""}</label><input id="eSenha" type="password" autocomplete="${criar ? "new-password" : "current-password"}"></div>
+        <p class="erro-msg" id="erroEntrar" hidden></p>
+        <button class="btn" type="submit" id="btnEntrarOk">${criar ? "Criar conta" : "Entrar"}</button>
+        <div class="conta-acoes">
+          ${criar ? `<button class="link" type="button" data-modo="entrar">Já tenho conta</button>`
+                  : `<button class="link" type="button" data-modo="criar">Criar conta</button><button class="link" type="button" id="btnEsqueci">Esqueci a senha</button>`}
+        </div>
+      </form>`);
+    $("#modalTitulo").dataset.conta = "1";
+    // (a janela pode trocar para "Minha conta" no meio do caminho: por isso os "if")
+    const erro = (m) => { const el = $("#erroEntrar"); if (el) { el.textContent = m; el.hidden = !m; } else if (m) toast(m); };
+    const ocupado = (sim) => { if ($("#btnEntrarOk")) $("#btnEntrarOk").disabled = sim; if ($("#btnGoogle")) $("#btnGoogle").disabled = sim; };
+    $$("[data-modo]").forEach((b) => b.onclick = () => telaEntrar(b.dataset.modo));
+    $("#btnGoogle").onclick = async () => {
+      ocupado(true); erro("");
+      try { const u = await N.entrarGoogle(); if (u) { toast("Você entrou na sua conta"); } }
+      catch (e) { erro(N.msgErro(e)); }
+      finally { ocupado(false); }
+    };
+    if ($("#btnEsqueci")) $("#btnEsqueci").onclick = async () => {
+      const email = $("#eEmail").value.trim();
+      if (!email) return erro("Digite seu e-mail acima e toque de novo em \"Esqueci a senha\".");
+      try { await N.recuperarSenha(email); erro(""); toast("Enviamos um e-mail para criar uma senha nova"); }
+      catch (e) { erro(N.msgErro(e)); }
+    };
+    $("#formEntrar").onsubmit = async (ev) => {
+      ev.preventDefault();
+      const email = $("#eEmail").value.trim(), senha = $("#eSenha").value;
+      const nome = criar ? $("#eNome").value.trim() : "", fone = criar ? $("#eFone").value.trim() : "";
+      erro("");
+      if (criar && !nome) return erro("Digite seu nome.");
+      ocupado(true);
+      try {
+        if (criar) {
+          await N.criarConta(email, senha, nome);
+          await N.salvarPerfil({ nome, fone });
+          perfilCache = await N.lerPerfil();
+          if (!modal.hidden && $("#modalTitulo").dataset.conta) abrirConta();
+          toast("Conta criada!");
+        } else {
+          await N.entrarEmail(email, senha);
+          toast("Você entrou na sua conta");
+        }
+      } catch (e) { erro(N.msgErro(e)); }
+      finally { ocupado(false); }
+    };
+  }
+
   /* ---------------- início ---------------- */
-  montarCabecalho();
-  renderLista();
-  montarChips();
-  renderSacola();
+  function iniciar(modelo) {
+    usarModelo(modelo);
+    montarCabecalho();
+    renderLista();
+    montarChips();
+    renderSacola();
+  }
+
   $("#busca").addEventListener("input", () => { renderLista(); });
 
-  // abre direto um produto pelo link: /comidaria/#marmita-2
-  const alvo = location.hash.slice(1);
-  if (alvo && acharProduto(alvo)) abrirProduto(alvo);
-  else if (alvo === "info") abrirInfo();
+  (async () => {
+    let modelo = null;
+    if (N.ligada) modelo = await N.lerCardapio();
+    iniciar(modelo || window.CARDAPIO_PADRAO);
+    document.body.classList.remove("carregando");
+
+    // abre direto um produto pelo link: /comidaria/#marmita-2
+    const alvo = location.hash.slice(1);
+    if (alvo && acharProduto(alvo)) abrirProduto(alvo);
+    else if (alvo === "info") abrirInfo();
+    else if (alvo === "conta" && N.ligada) abrirConta();
+
+    // quem já entrou antes: carrega a conta em segundo plano
+    if (N.ligada && (N.lembraLogado() || alvo === "conta")) ligarConta();
+    else if (N.ligada) $("#btnConta").addEventListener("click", ligarConta, { once: true });
+  })();
 })();
