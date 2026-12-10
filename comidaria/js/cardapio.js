@@ -15,8 +15,8 @@ window.LOJA = {
   whatsapp: "5585999041980",          // número que recebe os pedidos (DDI+DDD+número)
   telefoneExibicao: "(85) 99904-1980",
   cnpj: "51.458.823/0001-04",
-  logo: "https://storage.googleapis.com/prod-cardapio-web/uploads/company/logo/5167/thumb_cd2969f7Logo_Vinho_com_ocre.jpeg",
-  capa: "https://storage.googleapis.com/prod-cardapio-web/uploads/company/image/5167/90d2f856Plano_de_Fundo.jpeg",
+  logo: "img/logo.jpg",
+  capa: "img/capa.jpg",
 
   sobre: [
     "Recebemos pedidos a partir das 9h, mas as quentinhas começam a ser preparadas por volta das 11h.",
@@ -49,6 +49,11 @@ window.LOJA = {
   taxaEntrega: null,
   permiteRetirada: true
 };
+
+/* ---------- Avisos (aparecem em destaque no cardápio) ----------
+   Para tirar um aviso, deixe o texto vazio: ""                          */
+const AVISO_CARNE = "Devido aos recentes e significativos aumentos no preço da carne bovina, precisamos reajustar o preço dessa opção. Essa medida visa manter a qualidade, evitando aumentos nos valores das outras opções de peixe, suíno e frango.";
+const INFO_PEDIDO = "Pedidos a partir das 9h · preparo a partir das 11h · entregas por rotas. Pagamentos no Pix: o comprovante deve ser enviado para o nosso WhatsApp.";
 
 /* ---------- Grupos reutilizados nas duas marmitas ---------- */
 
@@ -178,7 +183,7 @@ const BEBIDAS_ITENS = [
   { nome: "Suco de Manga 400ml", extra: 8 }
 ];
 
-const FOTO_MARMITA = "https://storage.googleapis.com/prod-cardapio-web/uploads/item/image/430405/thumb_83f5e096WhatsApp_Image_2023-06-26_at_16.10.21.jpeg";
+const FOTO_MARMITA = "img/marmita.jpg";
 
 /* ---------- Categorias e produtos ---------- */
 
@@ -186,7 +191,9 @@ window.CARDAPIO = [
   {
     id: "quentinhas",
     nome: "Quentinha 700 ml",
-    desc: "Quentinha tamanho padrão, com 1 ou 2 porções de proteína. Escolha e monte sua marmita!",
+    desc: "Quentinha tamanho padrão, com 1 ou 2 porções de proteína. Escolha e monte sua marmita! Todos os dias o cardápio do dia é atualizado neste mesmo link.",
+    aviso: AVISO_CARNE,          // "Aviso importante" em destaque
+    info: INFO_PEDIDO,
     produtos: [
       {
         id: "marmita-1",
@@ -194,6 +201,7 @@ window.CARDAPIO = [
         desc: "Monte do seu jeito: guarnições, 1 mistura e saladas.",
         preco: 22,
         foto: FOTO_MARMITA,
+        aviso: AVISO_CARNE,
         grupos: [
           GUARNICOES,
           { id: "misturas", nome: "Mistura", min: 1, max: 1, itens: MISTURAS_ITENS },
@@ -209,6 +217,7 @@ window.CARDAPIO = [
         desc: "Monte do seu jeito: guarnições, até 2 misturas e saladas.",
         preco: 27,
         foto: FOTO_MARMITA,
+        aviso: AVISO_CARNE,
         grupos: [
           GUARNICOES,
           { id: "misturas", nome: "Misturas", min: 1, max: 2, itens: MISTURAS_ITENS },

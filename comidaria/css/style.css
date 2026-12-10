@@ -28,23 +28,33 @@ img { display: block; max-width: 100%; }
 .link { background: none; border: 0; padding: 0; color: var(--vinho); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 
 /* ---------- Hero ---------- */
-.hero { background: var(--branco); border-bottom: 1px solid var(--linha); }
+.hero { padding-bottom: 6px; }
 .hero-capa {
-  height: clamp(120px, 24vw, 220px);
+  height: clamp(150px, 30vw, 280px);
   background: var(--ocre) center / cover no-repeat;
 }
-.hero-info { display: flex; gap: 18px; align-items: flex-start; padding: 0 0 18px; margin-top: -48px; }
-.hero-info > div { padding-top: 56px; min-width: 0; }
-.logo {
-  width: 104px; height: 104px; border-radius: 18px; object-fit: cover;
-  border: 4px solid var(--branco); box-shadow: var(--sombra); background: var(--vinho);
-  flex-shrink: 0;
+.hero-cartao {
+  position: relative; margin-top: -40px;
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+  background: var(--branco); border-radius: 22px; box-shadow: var(--sombra);
+  padding: 62px 18px 18px;
 }
-.hero h1 { margin: 0 0 4px; font-size: clamp(1.3rem, 3.4vw, 1.8rem); }
-.status { margin: 0 0 4px; font-weight: 600; font-size: .92rem; }
+.logo {
+  position: absolute; top: -56px; left: 50%; transform: translateX(-50%);
+  width: 112px; height: 112px; border-radius: 50%; object-fit: cover;
+  border: 5px solid var(--branco); box-shadow: var(--sombra); background: var(--vinho);
+}
+.hero h1 { margin: 0 0 8px; font-size: clamp(1.3rem, 3.4vw, 1.7rem); }
+.meta {
+  margin: 0 0 8px; color: var(--suave); font-size: .95rem;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px;
+}
+.meta svg { width: 18px; height: 18px; fill: var(--suave); }
+.meta .ponto { color: var(--texto); }
+.meta .link { color: var(--texto); text-decoration: none; }
+.status { margin: 0; font-weight: 600; font-size: .92rem; }
 .status.aberto { color: var(--verde); }
-.status.fechado { color: #b5651d; }
-.meta { margin: 0; color: var(--suave); font-size: .92rem; }
+.status.fechado { color: #a87400; }
 
 /* ---------- Barra categorias / busca ---------- */
 .barra {
@@ -75,6 +85,9 @@ img { display: block; max-width: 100%; }
   background: var(--ocre-claro); border-left: 4px solid var(--ocre);
   padding: 10px 14px; border-radius: 8px; font-size: .9rem; margin: 0 0 14px; line-height: 1.45;
 }
+.aviso.importante { background: #fbf1f2; border-left-color: var(--vinho); }
+.aviso.importante b { display: block; color: var(--vinho); text-transform: uppercase; font-size: .78rem; letter-spacing: .06em; margin-bottom: 2px; }
+.prod-topo .aviso { margin: 4px 0 12px; }
 
 .grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
 .card {
@@ -251,9 +264,8 @@ textarea:focus, .campo input:focus, .campo select:focus { outline: 2px solid var
 @media (max-width: 600px) {
   .barra { flex-direction: column; align-items: stretch; }
   .busca { flex-basis: auto; }
-  .logo { width: 84px; height: 84px; }
-  .hero-info { margin-top: -36px; gap: 12px; }
-  .hero-info > div { padding-top: 42px; }
+  .hero-cartao { width: 100%; border-radius: 22px 22px 0 0; box-shadow: none; border-bottom: 1px solid var(--linha); }
+  .logo { width: 100px; height: 100px; top: -50px; }
   .modal { place-items: end center; }
   .modal-caixa { width: 100%; max-height: 94dvh; border-radius: 18px 18px 0 0; }
   .card img { width: 88px; height: 88px; }

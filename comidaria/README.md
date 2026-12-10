@@ -43,6 +43,7 @@ css/style.css     visual (cores vinho e ocre da marca)
 js/cardapio.js    DADOS: loja, horários, produtos, opções
 js/app.js         lógica: montagem, sacola, checkout, WhatsApp
 js/pix.js         gerador do PIX copia e cola (BR Code) + QR
+img/              logo, capa e foto da marmita
 ```
 
 ## Publicar
@@ -50,5 +51,16 @@ js/pix.js         gerador do PIX copia e cola (BR Code) + QR
 Ative o GitHub Pages em *Settings → Pages → Deploy from a branch → main / (root)*.
 Todos os caminhos são relativos, então o site funciona em qualquer subpasta (ex.: `eddfin.com.br/comidaria`).
 
-> As imagens (logo, capa e foto da marmita) ainda vêm do servidor do Cardápio Web.
-> Quando possível, salve-as em `img/` e troque os links em `js/cardapio.js`.
+## Imagens
+
+Logo, capa e foto da marmita ficam em `img/` (não dependem mais do Cardápio Web).
+Para trocar, substitua o arquivo mantendo o mesmo nome.
+
+## Avisos
+
+No começo de `js/cardapio.js`:
+
+- `AVISO_CARNE`: o "Aviso importante" (reajuste da carne), que aparece na quentinha e dentro das marmitas
+- `INFO_PEDIDO`: horários de pedido/preparo, entregas por rotas e comprovante do Pix
+
+Para tirar um aviso, deixe o texto vazio: `""`.

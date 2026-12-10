@@ -101,7 +101,8 @@
         html += `<section class="categoria" id="cat-${cat.id}">
           <h2>${esc(cat.nome)}</h2>
           ${cat.desc && !q ? `<p>${esc(cat.desc)}</p>` : ""}
-          ${!q ? `<div class="aviso">Pedidos a partir das 9h · preparo a partir das 11h · entregas por rotas.</div>` : ""}
+          ${cat.aviso && !q ? `<div class="aviso importante"><b>Aviso importante</b>${esc(cat.aviso)}</div>` : ""}
+          ${cat.info && !q ? `<div class="aviso">${esc(cat.info)}</div>` : ""}
           <div class="grade">
             ${prods.map(({ p, dica }) => `
               <button class="card" type="button" data-produto="${p.id}">
@@ -187,6 +188,7 @@
       <div class="prod-topo">
         ${p.foto ? `<img src="${esc(p.foto)}" alt="" onerror="this.remove()">` : ""}
         <p>${esc(p.desc)}</p>
+        ${p.aviso ? `<div class="aviso importante"><b>Aviso importante</b>${esc(p.aviso)}</div>` : ""}
         <span class="preco">${brl(p.preco)}</span>
       </div>
       ${p.grupos.map((g, gi) => `
