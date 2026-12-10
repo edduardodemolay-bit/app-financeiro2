@@ -31,21 +31,32 @@
     return { dia, min: Number(p.hour) * 60 + Number(p.minute) };
   }
 
+  // Horário de um dia (i = 0 hoje, 1 amanhã...), já considerando LOJA.datasEspeciais
+  function diaInfo(i) {
+    const d = new Date(Date.now() + i * 864e5);
+    const iso = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Fortaleza" }).format(d);
+    const wd = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+      .indexOf(new Intl.DateTimeFormat("en-US", { timeZone: "America/Fortaleza", weekday: "short" }).format(d));
+    const esp = (L.datasEspeciais || {})[iso];
+    return { dia: wd, h: esp ? esp.horario : L.horarios[wd], motivo: esp ? esp.motivo : "" };
+  }
+
   function status() {
-    const { dia, min } = agora();
-    const h = L.horarios[dia];
+    const { min } = agora();
+    const hoje = diaInfo(0);
+    const h = hoje.h;
     if (h && min >= minutos(h[0]) && min < minutos(h[1])) {
       return { aberto: true, texto: `Aberto agora · recebendo pedidos até ${h[1].replace(":", "h")}` };
     }
-    for (let i = 0; i < 8; i++) {
-      const d = (dia + i) % 7;
-      const hd = L.horarios[d];
+    const fechado = hoje.motivo && !h ? `Fechado hoje (${hoje.motivo})` : "Fechado";
+    for (let i = 0; i < 31; i++) {
+      const { dia: d, h: hd } = diaInfo(i);
       if (!hd) continue;
       if (i === 0 && min >= minutos(hd[0])) continue;
-      const quando = i === 0 ? "hoje" : i === 1 ? "amanhã" : DIAS[d].toLowerCase();
-      return { aberto: false, texto: `Fechado · abrimos ${quando} às ${hd[0].replace(":", "h")}` };
+      const quando = i === 0 ? "hoje" : i === 1 ? "amanhã" : i < 7 ? DIAS[d].toLowerCase() : "em breve";
+      return { aberto: false, texto: `${fechado} · abrimos ${quando} às ${hd[0].replace(":", "h")}` };
     }
-    return { aberto: false, texto: "Fechado" };
+    return { aberto: false, texto: fechado };
   }
 
   /* ---------------- cabeçalho ---------------- */
@@ -123,7 +134,8 @@
           <div class="avulsos">
             ${itens.map((it) => `
               <div class="avulso${it.esgotado ? " esgotado" : ""}">
-                <div>
+                ${it.foto ? `<img class="mini" src="${esc(it.foto)}" alt="" loading="lazy" onerror="this.remove()">` : ""}
+                <div class="avulso-txt">
                   <div class="nome">${esc(it.nome)}</div>
                   ${it.esgotado ? `<span class="tag-falta">EM FALTA</span>` : `<div class="valor">${brl(it.extra)}</div>`}
                 </div>
@@ -199,6 +211,7 @@
           </div>
           ${g.itens.map((it, ii) => `
             <label class="opcao${it.esgotado ? " desab" : ""}" data-gi="${gi}" data-ii="${ii}">
+              ${it.foto ? `<img class="mini" src="${esc(it.foto)}" alt="" loading="lazy" onerror="this.remove()">` : ""}
               <span class="txt">
                 <strong>${esc(it.nome)}</strong>
                 ${it.desc ? `<small>${esc(it.desc)}</small>` : ""}
@@ -390,13 +403,15 @@
   function abrirCheckout() {
     if (!sacola.length) return;
     const st = status();
-    const podePedir = st.aberto || MODO_TESTE;
+    const falta = (L.pedidoMinimo || 0) - subtotal();
+    const podePedir = (st.aberto || MODO_TESTE) && falta <= 0;
     const cli = store.get("cliente", {});
     const opPag = L.pagamentos.map((p) => `<option ${cli.pagamento === p ? "selected" : ""}>${esc(p)}</option>`).join("");
 
     const corpo = `
       <form class="form" id="formPedido" novalidate>
-        ${!podePedir ? `<div class="aviso"><b>${esc(st.texto)}.</b> Recebemos pedidos de segunda a sábado, das 9h às 13h30. Sua sacola fica salva até lá.</div>` : ""}
+        ${!(st.aberto || MODO_TESTE) ? `<div class="aviso"><b>${esc(st.texto)}.</b> Recebemos pedidos de segunda a sábado, das 9h às 13h30. Sua sacola fica salva até lá.</div>` : ""}
+        ${falta > 0 ? `<div class="aviso"><b>Pedido mínimo de ${brl(L.pedidoMinimo)}.</b> Faltam ${brl(falta)} para fechar o pedido.</div>` : ""}
         <div class="duas">
           <div class="campo"><label for="fNome">Seu nome</label><input id="fNome" required value="${esc(cli.nome || "")}" autocomplete="name"></div>
           <div class="campo"><label for="fFone">WhatsApp</label><input id="fFone" type="tel" required inputmode="tel" placeholder="(85) 9 9999-9999" value="${esc(cli.fone || "")}" autocomplete="tel"></div>
@@ -508,8 +523,11 @@
     const msg = montarMensagem(d);
     const url = `https://wa.me/${L.whatsapp}?text=${encodeURIComponent(msg)}`;
     const total = subtotal() + (L.taxaEntrega || 0);
-    const janela = window.open(url, "_blank", "noopener");
-    if (!janela) location.href = url;
+    // Sem "noopener" no window.open: com ele o navegador sempre devolve null e a página
+    // atual também ia para o WhatsApp, sumindo com a tela do Pix.
+    const janela = window.open(url, "_blank");
+    if (janela) janela.opener = null;
+    else location.href = url;
 
     const usarPix = d.pagamento === "Pix" && L.pix.chave;
     const codigo = usarPix
@@ -555,6 +573,7 @@
         <table>${ordem.map((d) => `<tr class="${d === dia ? "hoje" : ""}"><td>${DIAS[d]}</td><td>${L.horarios[d] ? `${L.horarios[d][0]} às ${L.horarios[d][1]}` : "Fechado"}</td></tr>`).join("")}</table>
         <h4>Formas de pagamento</h4>
         <div class="pagtos">${L.pagamentos.map((p) => `<span>${esc(p)}</span>`).join("")}</div>
+        ${L.pedidoMinimo ? `<p>Pedido mínimo: <b>${brl(L.pedidoMinimo)}</b></p>` : ""}
         <h4>Contato</h4>
         <p><a href="https://wa.me/${esc(L.whatsapp)}" target="_blank" rel="noopener">${esc(L.telefoneExibicao)}</a> · <a href="https://instagram.com/${esc(L.instagram)}" target="_blank" rel="noopener">@${esc(L.instagram)}</a><br>${esc(L.cidade)}</p>
       </div>`);

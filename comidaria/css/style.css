@@ -107,7 +107,9 @@ img { display: block; max-width: 100%; }
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
   background: var(--branco); border: 1px solid var(--linha); border-radius: 12px; padding: 12px 14px;
 }
+.avulso .avulso-txt { flex: 1; min-width: 0; }
 .avulso .nome { font-size: .93rem; }
+.mini { width: 52px; height: 52px; border-radius: 10px; object-fit: cover; flex-shrink: 0; background: var(--linha); }
 .avulso .valor { font-weight: 600; color: var(--vinho); font-size: .9rem; }
 .avulso.esgotado { opacity: .5; }
 .mais {

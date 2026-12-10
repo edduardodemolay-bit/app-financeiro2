@@ -47,7 +47,7 @@ window.Pix = (function () {
     if (!carregando) {
       carregando = new Promise((ok, falha) => {
         const s = document.createElement("script");
-        s.src = "https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js";
+        s.src = "js/vendor/qrcode.min.js";   // qrcodejs 1.0.0 (MIT), salvo no próprio site
         s.onload = ok; s.onerror = falha;
         document.head.appendChild(s);
       });
