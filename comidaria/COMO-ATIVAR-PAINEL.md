@@ -1,5 +1,8 @@
 # Painel do administrador e contas dos clientes
 
+
+> **Administradores por e-mail:** as contas Google **eddcortinas@gmail.com** e **edduardodemolay@gmail.com** já entram no painel (lista em `js/nuvem.js` → `EMAILS_ADMIN` e em `firestore-eddfinanca.rules` → `adminComidaria`). Para trocar, edite os dois lugares e cole as regras de novo.
+
 - **Painel:** `eddfin.com.br/comidaria/admin.html`
 - **Conta do cliente:** botão **Entrar** no topo do cardápio (é opcional: dá para pedir sem conta)
 

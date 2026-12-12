@@ -166,7 +166,9 @@ service cloud.firestore {
     // Administrador do cardápio: quem está em comidariaAdmins OU já é administrador do EddFinança (admins)
     function adminComidaria() {
       return logado() && (exists(/databases/$(database)/documents/comidariaAdmins/$(request.auth.uid))
-        || exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+        || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        || (request.auth.token.email_verified == true
+            && request.auth.token.email.lower() in ['eddcortinas@gmail.com', 'edduardodemolay@gmail.com']));
     }
     function texto(v, max) { return v is string && v.size() <= max; }
 

@@ -179,10 +179,13 @@
   }
 
   /* ---------- painel do administrador ---------- */
+  const EMAILS_ADMIN = ["eddcortinas@gmail.com", "edduardodemolay@gmail.com"];
   async function ehAdmin() {
     const { db } = await sdk();
     const u = await usuario();
     if (!u) return false;
+    // e-mails de administrador (conta Google/Firebase com e-mail confirmado)
+    if (u.emailVerified && EMAILS_ADMIN.includes(String(u.email || "").toLowerCase())) return true;
     // administrador do cardápio (comidariaAdmins) ou do EddFinança (admins), no projeto eddfinanca
     for (const col of [COL.admins, "admins"]) {
       try { if ((await db.collection(col).doc(u.uid).get()).exists) return true; } catch (e) { /* sem permissão = não é */ }
