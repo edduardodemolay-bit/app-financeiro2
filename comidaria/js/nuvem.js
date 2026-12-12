@@ -183,8 +183,11 @@
     const { db } = await sdk();
     const u = await usuario();
     if (!u) return false;
-    try { return (await db.collection(COL.admins).doc(u.uid).get()).exists; }
-    catch (e) { return false; }
+    // administrador do cardápio (comidariaAdmins) ou do EddFinança (admins), no projeto eddfinanca
+    for (const col of [COL.admins, "admins"]) {
+      try { if ((await db.collection(col).doc(u.uid).get()).exists) return true; } catch (e) { /* sem permissão = não é */ }
+    }
+    return false;
   }
   async function salvarCardapio(modelo) {
     const { fb, db } = await sdk();
