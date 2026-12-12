@@ -57,14 +57,14 @@
     e.preventDefault();
     erroLogin("");
     const usuario = $("#lUsuario").value.trim(), senha = $("#lSenha").value;
-    if (!usuario || !senha) return erroLogin("Digite o usuário e a senha.");
+    if (!usuario || !senha) return erroLogin("Digite o e-mail e a senha.");
     $("#btnLogin").disabled = true;
     try {
       await N.entrarAdmin(usuario, senha);
       $("#lSenha").value = "";
       if (N.modo === "teste") abrirPainel();          // no Firebase, aoMudarConta abre o painel
     } catch (err) {
-      erroLogin(err && /credential|password|user-not-found|invalid-email/.test(err.code || "") ? "Usuário ou senha incorretos." : N.msgErro(err));
+      erroLogin(err && /credential|password|user-not-found|invalid-email/.test(err.code || "") ? "E-mail ou senha incorretos." : N.msgErro(err));
     } finally { $("#btnLogin").disabled = false; }
   };
 

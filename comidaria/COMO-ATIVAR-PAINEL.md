@@ -7,7 +7,7 @@
 
 Enquanto o Firebase não estiver ligado (`js/firebase-config.js` com `null`), tudo funciona em **modo de teste**:
 
-- Login do painel: usuário **edduardo**, senha **123123**
+- Login do painel: e-mail **edduardo@gmail.com**, senha **123123**
 - O que se muda no painel (em falta, preços, horários, feriados, "fechar agora"), as contas e os pedidos
   ficam salvos **só no navegador onde foram feitos**. Outra pessoa, em outro celular, continua vendo o
   cardápio do arquivo `js/cardapio.js`.
@@ -27,9 +27,8 @@ Recomendado: um projeto **novo**, só do restaurante (separado do EddFinança).
 3. **Banco de dados:** Build > Firestore Database > Criar banco de dados > local **southamerica-east1 (São Paulo)**
    > modo de produção.
    - Aba **Regras**: apague tudo, cole o conteúdo do arquivo `comidaria/firestore.rules` e toque em **Publicar**.
-4. **Conta do administrador** (login `edduardo`):
-   - Authentication > Users > **Adicionar usuário** > e-mail `edduardo@admin.comidaria` e a senha
-     (o painel completa o "@admin.comidaria" sozinho: basta digitar `edduardo`).
+4. **Conta do administrador** (login `edduardo@gmail.com`):
+   - Authentication > Users > **Adicionar usuário** > e-mail `edduardo@gmail.com` e a senha.
    - Copie o **UID do usuário** dessa conta.
    - Firestore Database > Dados > **Iniciar coleção** > ID `comidariaAdmins` > ID do documento: cole o UID >
      campo `nome` (string) = `Eduardo` > Salvar.
@@ -37,7 +36,7 @@ Recomendado: um projeto **novo**, só do restaurante (separado do EddFinança).
 5. **Ligar no site:** Configurações do projeto (engrenagem) > Seus apps > ícone **</>** (Web) > registrar >
    copie o `firebaseConfig` e cole em `comidaria/js/firebase-config.js` (instruções no próprio arquivo).
    Esses valores não são senha.
-6. Publique. Entre no painel com `edduardo`, confira o cardápio e toque em **Salvar e publicar** uma vez:
+6. Publique. Entre no painel com `edduardo@gmail.com`, confira o cardápio e toque em **Salvar e publicar** uma vez:
    a partir daí o cardápio de todos os clientes vem do painel.
 
 Se usar o **mesmo projeto do EddFinança**, junte os blocos `match /comidaria...` do `comidaria/firestore.rules`

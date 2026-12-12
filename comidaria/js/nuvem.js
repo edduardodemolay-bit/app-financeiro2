@@ -218,8 +218,8 @@
   }
 
   /* ---------- login do administrador ----------
-     Aceita só o nome de usuário (ex.: "edduardo"): vira o e-mail
-     edduardo@admin.comidaria, que é como a conta fica no Firebase. */
+     É o e-mail da conta no Firebase (ex.: edduardo@gmail.com).
+     Sem "@", completa com @admin.comidaria. */
   const emailAdmin = (usuario) => (usuario.includes("@") ? usuario.trim() : usuario.trim().toLowerCase() + "@admin.comidaria");
   async function entrarAdmin(usuario, senha) { return entrarEmail(emailAdmin(usuario), senha); }
 
@@ -236,10 +236,10 @@
      Tudo fica salvo NO NAVEGADOR (localStorage): contas, pedidos e o
      cardápio editado no painel. Serve para ver o sistema funcionando;
      outra pessoa, em outro aparelho, não vê o que foi feito aqui.
-     Login do painel no modo de teste: edduardo / 123123
+     Login do painel no modo de teste: edduardo@gmail.com / 123123
      (Com o Firebase ligado, este login some: vale o do Firebase.)
      ===================================================================== */
-  const ADMIN_TESTE = { usuario: "edduardo", senha: "123123" };
+  const ADMIN_TESTE = { usuario: "edduardo@gmail.com", senha: "123123" };
   const K = (k) => "comidaria:teste:" + k;
   const ler = (k, padrao) => { try { const v = localStorage.getItem(K(k)); return v ? JSON.parse(v) : padrao; } catch { return padrao; } };
   const gravar = (k, v) => { try { localStorage.setItem(K(k), JSON.stringify(v)); } catch { /* */ } };

@@ -22,7 +22,7 @@ Site estático (HTML + CSS + JavaScript puro), sem build e sem servidor: é só 
 
 ## Painel do administrador e contas
 
-- Painel: `admin.html` (login `edduardo`). Marca o que está em falta, muda preços, horários, feriados,
+- Painel: `admin.html` (login `edduardo@gmail.com`). Marca o que está em falta, muda preços, horários, feriados,
   "fechar agora", e mostra os pedidos do dia na hora, com som.
 - Clientes podem criar conta (opcional) e acompanhar os pedidos em **Minha conta**.
 - Hoje roda em **modo de teste** (salva só no navegador). Para valer para todos: `COMO-ATIVAR-PAINEL.md`.
