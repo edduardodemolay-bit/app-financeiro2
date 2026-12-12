@@ -34,6 +34,7 @@
 
   async function iniciar() {
     $("#avisoTeste").hidden = N.modo !== "teste";
+    $("#btnLoginGoogle").hidden = $("#ouGoogle").hidden = N.modo !== "firebase";
     if (N.modo === "firebase") {
       // Firebase: espera saber quem está logado
       N.aoMudarConta(async (u) => {
@@ -66,6 +67,14 @@
     } catch (err) {
       erroLogin(err && /credential|password|user-not-found|invalid-email/.test(err.code || "") ? "E-mail ou senha incorretos." : N.msgErro(err));
     } finally { $("#btnLogin").disabled = false; }
+  };
+
+  $("#btnLoginGoogle").onclick = async () => {
+    erroLogin("");
+    $("#btnLoginGoogle").disabled = true;
+    try { await N.entrarGoogle(); }                     // aoMudarConta abre o painel
+    catch (err) { erroLogin(N.msgErro(err)); }
+    finally { $("#btnLoginGoogle").disabled = false; }
   };
 
   async function sair() {

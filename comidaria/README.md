@@ -22,10 +22,10 @@ Site estático (HTML + CSS + JavaScript puro), sem build e sem servidor: é só 
 
 ## Painel do administrador e contas
 
-- Painel: `admin.html` (login `edduardo@gmail.com`). Marca o que está em falta, muda preços, horários, feriados,
+- Painel: `admin.html` (login `edduardodemolay@gmail.com`, com Google ou senha). Marca o que está em falta, muda preços, horários, feriados,
   "fechar agora", e mostra os pedidos do dia na hora, com som.
 - Clientes podem criar conta (opcional) e acompanhar os pedidos em **Minha conta**.
-- Hoje roda em **modo de teste** (salva só no navegador). Para valer para todos: `COMO-ATIVAR-PAINEL.md`.
+- Ligado ao Firebase do EddFinança (projeto `eddfinanca`). Passos que faltam no console: `COMO-ATIVAR-PAINEL.md`.
 
 ## Atualizar o cardápio do dia
 
@@ -69,7 +69,8 @@ js/nuvem.js       Firebase (login, pedidos, cardápio na nuvem) e o modo de test
 js/firebase-config.js  configuração do Firebase (null = modo de teste)
 js/app.js         site: montagem, sacola, checkout, WhatsApp, conta do cliente
 admin.html        painel do administrador (js/admin.js, css/admin.css)
-firestore.rules   regras de segurança do Firebase
+firestore.rules   regras de segurança do Firebase (projeto só do restaurante)
+firestore-eddfinanca.rules  regras completas do projeto eddfinanca (EddFinança + cardápio), para colar no console
 testes/           testes das regras
 js/pix.js         gerador do PIX copia e cola (BR Code) + QR
 img/              logo, capa e foto da marmita
