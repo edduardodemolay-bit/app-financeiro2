@@ -25,7 +25,7 @@ Site estático (HTML + CSS + JavaScript puro), sem build e sem servidor: é só 
 - Painel: `admin.html` (login `edduardodemolay@gmail.com`, com Google ou senha). Marca o que está em falta, muda preços, horários, feriados,
   "fechar agora", e mostra os pedidos do dia na hora, com som.
 - Clientes podem criar conta (opcional) e acompanhar os pedidos em **Minha conta**.
-- Ligado ao Firebase do EddFinança (projeto `eddfinanca`). Passos que faltam no console: `COMO-ATIVAR-PAINEL.md`.
+- Hoje em **modo de teste** (login edduardodemolay@gmail.com / 123123, salvo só no navegador). Para valer para todos, ligar o Firebase: `COMO-ATIVAR-PAINEL.md`.
 
 ## Atualizar o cardápio do dia
 

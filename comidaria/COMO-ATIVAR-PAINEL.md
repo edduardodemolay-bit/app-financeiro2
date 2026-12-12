@@ -3,26 +3,36 @@
 - **Painel:** `eddfin.com.br/comidaria/admin.html`
 - **Conta do cliente:** botão **Entrar** no topo do cardápio (é opcional: dá para pedir sem conta)
 
-## Situação atual: Firebase LIGADO (projeto "eddfinanca")
+## Situação atual: MODO DE TESTE
+
+- Login do painel: **edduardodemolay@gmail.com**, senha **123123**
+- O que se muda no painel, as contas e os pedidos ficam salvos **só no navegador onde foram feitos**.
+  Para testar, abra o painel e o cardápio em duas abas do mesmo navegador.
+
+## Para valer para todos: ligar o Firebase do EddFinança (projeto "eddfinanca")
 
 O cardápio usa o mesmo Firebase do EddFinança, em coleções separadas (`comidaria...`).
-Login do painel: **edduardodemolay@gmail.com** (botão **Entrar com Google**, ou e-mail e a senha dessa conta).
+Com o Firebase ligado, o login do painel é a sua conta **edduardodemolay@gmail.com** de verdade
+(botão **Entrar com Google**, ou a senha que você usa no EddFinança; a 123123 é só do modo de teste).
 
-### Falta fazer no console do Firebase (2 passos, uma vez só)
+### Passos (uma vez só)
 
 1. **Regras:** Firebase (projeto eddfinanca) > Firestore Database > **Regras** > apague tudo > cole TODO o
    conteúdo de `comidaria/firestore-eddfinanca.rules` > **Publicar**.
    (É o firestore.rules do EddFinança sem nenhuma mudança + o bloco do cardápio no fim.)
 2. **Virar administrador do cardápio:** Firestore Database > Dados > **Iniciar coleção** > ID `comidariaAdmins` >
    ID do documento: o seu **UID** > campo `nome` (string) = `Eduardo` > Salvar.
-   - O UID é o mesmo do seu documento na coleção `admins` (do EddFinança). Também aparece no painel:
-     entre em `admin.html` com o Google e a tela "Sem permissão" mostra o código.
+   - O UID é o mesmo do seu documento na coleção `admins` (do EddFinança). Depois do passo 3, ele também
+     aparece no painel: entre em `admin.html` com o Google e a tela "Sem permissão" mostra o código.
+
+3. **Ligar no site:** em `comidaria/js/firebase-config.js`, troque `null` por `FIREBASE_EDDFINANCA` na última linha
+   e publique (ou peça para o Claude fazer).
 
 Depois: entre no painel, confira o cardápio e toque em **Salvar e publicar** uma vez. A partir daí o cardápio
 de todos os clientes vem do painel.
 
-Enquanto os 2 passos não forem feitos, o site continua funcionando (cardápio do arquivo `js/cardapio.js` e
-pedido pelo WhatsApp), mas os pedidos não ficam salvos e o painel mostra "Sem permissão".
+Se o site for ligado antes dos passos 1 e 2, ele continua funcionando (cardápio do arquivo e pedido pelo WhatsApp),
+mas os pedidos não ficam salvos e o painel mostra "Sem permissão".
 
 ### Observações
 
@@ -31,11 +41,6 @@ pedido pelo WhatsApp), mas os pedidos não ficam salvos e o painel mostra "Sem p
   `comidaria/firestore-eddfinanca.rules` (ou junte os dois) antes de colar.
 - Clientes do cardápio que criam conta ficam no mesmo login (Authentication) do EddFinança.
 - Para separar no futuro: crie um projeto novo e siga a seção abaixo; só muda o `js/firebase-config.js`.
-
-## Modo de teste (sem Firebase)
-
-Com `window.COMIDARIA_FIREBASE = null` no `js/firebase-config.js`, tudo roda salvo só no navegador
-(login de teste: edduardodemolay@gmail.com / 123123). Serve para testar sem mexer em nada de verdade.
 
 ## Projeto novo, só do restaurante (opcional)
 
