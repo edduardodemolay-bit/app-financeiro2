@@ -1,5 +1,5 @@
 // =====================================================================
-// REGRAS COMPLETAS DO PROJETO "eddfinanca" = EddFinança + cardápio da Comidaria.
+// REGRAS COMPLETAS DO PROJETO "eddfinanca" = EddFinança + cardápio da Comidaria + cardápio da R&S Pizzaria.
 // Cole TUDO isto em: Firebase (projeto eddfinanca) > Firestore Database > Regras > Publicar.
 // As regras do EddFinança abaixo são uma cópia do firestore.rules da raiz (sem mudanças);
 // o bloco "CARDÁPIO DA SELF-SERVICE COMIDARIA" é o que foi acrescentado.
@@ -232,6 +232,85 @@ service cloud.firestore {
 
     // ----- Administradores -----
     match /comidariaAdmins/{uid} {
+      allow read: if dono(uid);
+      allow write: if false;
+    }
+
+    // ===== CARDÁPIO DA R&S PIZZARIA (eddfin.com.br/rspizzaria) =====
+    // Igual ao bloco da Comidaria, com as coleções rspizzaria...
+    // rspizzariaConfig/cardapio: todo mundo lê, só administrador do cardápio grava
+    // rspizzariaPedidos: qualquer um cria; cliente vê os dele; administrador vê todos e muda o andamento
+    // rspizzariaClientes: cadastro do cliente (ele e o administrador)
+    // rspizzariaAdmins: administradores do cardápio (só pelo console). Quem é admin do EddFinança (admins/) também é
+    // Administrador do cardápio: quem está em rspizzariaAdmins OU já é administrador do EddFinança (admins)
+    function adminRsPizzaria() {
+      return logado() && (exists(/databases/$(database)/documents/rspizzariaAdmins/$(request.auth.uid))
+        || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        || (request.auth.token.email_verified == true
+            && request.auth.token.email.lower() in ['eddcortinas@gmail.com', 'edduardodemolay@gmail.com']));
+    }
+    function textoRs(v, max) { return v is string && v.size() <= max; }
+
+    // ----- Cardápio -----
+    match /rspizzariaConfig/{doc} {
+      allow read: if true;
+      allow write: if adminRsPizzaria()
+        && doc == 'cardapio'
+        && request.resource.data.keys().hasOnly(['json', 'atualizadoEm', 'atualizadoPor'])
+        && textoRs(request.resource.data.json, 900000)
+        && request.resource.data.atualizadoEm == request.time
+        && request.resource.data.atualizadoPor == request.auth.uid;
+    }
+
+    // ----- Pedidos -----
+    function pedidoValidoRs(d) {
+      return d.keys().hasOnly(['codigo', 'criadoEm', 'dia', 'uid', 'cliente', 'tipo', 'endereco',
+                               'pagamento', 'troco', 'itens', 'subtotal', 'taxaEntrega', 'total', 'status'])
+        && d.keys().hasAll(['codigo', 'criadoEm', 'dia', 'uid', 'cliente', 'tipo', 'itens', 'total', 'status'])
+        && textoRs(d.codigo, 12)
+        && d.criadoEm == request.time
+        && d.dia is string && d.dia.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && d.status == 'novo'
+        && d.cliente is map && d.cliente.keys().hasOnly(['nome', 'fone'])
+        && textoRs(d.cliente.nome, 80) && textoRs(d.cliente.fone, 30)
+        && d.tipo in ['entrega', 'retirada']
+        && (!('endereco' in d) || (d.endereco is map && d.endereco.keys().hasOnly(['rua', 'num', 'bairro', 'ref'])
+            && textoRs(d.endereco.get('rua', ''), 120) && textoRs(d.endereco.get('num', ''), 20)
+            && textoRs(d.endereco.get('bairro', ''), 80) && textoRs(d.endereco.get('ref', ''), 140)))
+        && (!('pagamento' in d) || textoRs(d.pagamento, 40))
+        && (!('troco' in d) || textoRs(d.troco, 20))
+        && d.itens is list && d.itens.size() > 0 && d.itens.size() <= 50
+        && d.total is number && d.total >= 0 && d.total < 100000;
+    }
+
+    match /rspizzariaPedidos/{id} {
+      // Criar: sem conta (uid nulo) ou com a própria conta
+      allow create: if pedidoValidoRs(request.resource.data)
+        && ((!logado() && request.resource.data.uid == null)
+            || (logado() && request.resource.data.uid in [null, request.auth.uid]));
+      allow read: if adminRsPizzaria() || (logado() && resource.data.uid == request.auth.uid);
+      // O administrador só muda o andamento
+      allow update: if adminRsPizzaria()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'atualizadoEm'])
+        && request.resource.data.status in ['novo', 'preparo', 'saiu', 'pronto', 'entregue', 'cancelado'];
+      allow delete: if adminRsPizzaria();
+    }
+
+    // ----- Clientes -----
+    match /rspizzariaClientes/{uid} {
+      allow read: if dono(uid) || adminRsPizzaria();
+      allow create, update: if dono(uid)
+        && request.resource.data.keys().hasOnly(['nome', 'fone', 'email', 'endereco', 'criadoEm', 'atualizadoEm'])
+        && textoRs(request.resource.data.get('nome', ''), 80)
+        && textoRs(request.resource.data.get('fone', ''), 30)
+        && textoRs(request.resource.data.get('email', ''), 120)
+        && (!('endereco' in request.resource.data) || request.resource.data.endereco is map);
+      // LGPD: a pessoa pode apagar o próprio cadastro
+      allow delete: if dono(uid);
+    }
+
+    // ----- Administradores -----
+    match /rspizzariaAdmins/{uid} {
       allow read: if dono(uid);
       allow write: if false;
     }
