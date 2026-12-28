@@ -270,6 +270,8 @@
     });
   }
 
+  // O pedido vem de qualquer visitante: nada dele entra na tela sem esc() ou Number()
+  const comoLista = (v) => (Array.isArray(v) ? v : []);
   function cartaoPedido(p) {
     const hora = p.criadoEm && p.criadoEm.toDate ? p.criadoEm.toDate().toLocaleTimeString("pt-BR", { timeZone: "America/Fortaleza", hour: "2-digit", minute: "2-digit" }) : "agora";
     const fone = String(p.cliente?.fone || "").replace(/\D/g, "");
@@ -286,8 +288,8 @@
       </div>
       <div class="end">${p.tipo === "entrega" ? `Entrega: ${esc(e.rua)}, ${esc(e.num)} - ${esc(e.bairro)}${e.ref ? ` (${esc(e.ref)})` : ""}` : "<b>Retirada no local</b>"}</div>
       <ul class="itens">
-        ${(p.itens || []).map((i) => `<li><b>${i.qtd}× ${esc(i.nome)}</b> <span>${brl(i.unit * i.qtd)}</span>
-          ${(i.escolhas || []).map((g) => `<div class="esc"><i>${esc(g.grupo)}:</i> ${g.itens.map((x) => esc(x.nome)).join(", ")}</div>`).join("")}
+        ${comoLista(p.itens).map((i) => `<li><b>${Number(i.qtd) || 0}× ${esc(i.nome)}</b> <span>${brl(i.unit * i.qtd)}</span>
+          ${comoLista(i.escolhas).map((g) => `<div class="esc"><i>${esc(g.grupo)}:</i> ${comoLista(g.itens).map((x) => esc(x.nome)).join(", ")}</div>`).join("")}
           ${i.obs ? `<div class="esc obs">Obs.: ${esc(i.obs)}</div>` : ""}</li>`).join("")}
       </ul>
       <div class="rodape-ped">
