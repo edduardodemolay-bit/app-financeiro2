@@ -103,7 +103,10 @@ service cloud.firestore {
           && request.resource.data.membros.diff(resource.data.membros).affectedKeys().hasOnly([request.auth.uid])
           && request.resource.data.membros[request.auth.uid] == 'convidado'
           && request.resource.data.nomes.diff(resource.data.nomes).affectedKeys().hasOnly([request.auth.uid])
+          // O código tem que ser o atual da gestão e ter sido criado pelo dono dela
+          && request.resource.data.codigoUsado == resource.data.get('codigo', '')
           && convite(request.resource.data.codigoUsado).espaco == eid
+          && convite(request.resource.data.codigoUsado).criadoPor == resource.data.dono
           && convite(request.resource.data.codigoUsado).ativo == true)
         // Convidado sai da gestão
         || (resource.data.membros[request.auth.uid] == 'convidado'
@@ -147,7 +150,11 @@ service cloud.firestore {
       allow list: if false;
       allow create: if logado() && espaco(request.resource.data.espaco).dono == request.auth.uid
         && request.resource.data.criadoPor == request.auth.uid;
-      allow update, delete: if logado() && resource.data.criadoPor == request.auth.uid;
+      // Um convite nunca muda de gestão nem de autor
+      allow update: if logado() && resource.data.criadoPor == request.auth.uid
+        && request.resource.data.espaco == resource.data.espaco
+        && request.resource.data.criadoPor == resource.data.criadoPor;
+      allow delete: if logado() && resource.data.criadoPor == request.auth.uid;
     }
 
     // Qualquer outra coleção fica fechada

@@ -110,7 +110,10 @@ service cloud.firestore {
           && request.resource.data.membros.diff(resource.data.membros).affectedKeys().hasOnly([request.auth.uid])
           && request.resource.data.membros[request.auth.uid] == 'convidado'
           && request.resource.data.nomes.diff(resource.data.nomes).affectedKeys().hasOnly([request.auth.uid])
+          // O código tem que ser o atual da gestão e ter sido criado pelo dono dela
+          && request.resource.data.codigoUsado == resource.data.get('codigo', '')
           && convite(request.resource.data.codigoUsado).espaco == eid
+          && convite(request.resource.data.codigoUsado).criadoPor == resource.data.dono
           && convite(request.resource.data.codigoUsado).ativo == true)
         // Convidado sai da gestão
         || (resource.data.membros[request.auth.uid] == 'convidado'
@@ -154,7 +157,11 @@ service cloud.firestore {
       allow list: if false;
       allow create: if logado() && espaco(request.resource.data.espaco).dono == request.auth.uid
         && request.resource.data.criadoPor == request.auth.uid;
-      allow update, delete: if logado() && resource.data.criadoPor == request.auth.uid;
+      // Um convite nunca muda de gestão nem de autor
+      allow update: if logado() && resource.data.criadoPor == request.auth.uid
+        && request.resource.data.espaco == resource.data.espaco
+        && request.resource.data.criadoPor == resource.data.criadoPor;
+      allow delete: if logado() && resource.data.criadoPor == request.auth.uid;
     }
 
     // ===== CARDÁPIO DA SELF-SERVICE COMIDARIA (eddfin.com.br/comidaria) =====
@@ -184,6 +191,37 @@ service cloud.firestore {
     }
 
     // ----- Pedidos -----
+    // A quantidade de cada item é um número inteiro (o painel mostra esse valor). As regras não têm laço
+    // e param em 1000 expressões: por isso a lista vai escrita, até 50 itens, e só confere a quantidade
+    function itensValidos(l) {
+      let n = l.size();
+      return l[0].qtd is int
+        && (n <= 1 || l[1].qtd is int)
+        && (n <= 2 || l[2].qtd is int) && (n <= 3 || l[3].qtd is int)
+        && (n <= 4 || l[4].qtd is int) && (n <= 5 || l[5].qtd is int)
+        && (n <= 6 || l[6].qtd is int) && (n <= 7 || l[7].qtd is int)
+        && (n <= 8 || l[8].qtd is int) && (n <= 9 || l[9].qtd is int)
+        && (n <= 10 || l[10].qtd is int) && (n <= 11 || l[11].qtd is int)
+        && (n <= 12 || l[12].qtd is int) && (n <= 13 || l[13].qtd is int)
+        && (n <= 14 || l[14].qtd is int) && (n <= 15 || l[15].qtd is int)
+        && (n <= 16 || l[16].qtd is int) && (n <= 17 || l[17].qtd is int)
+        && (n <= 18 || l[18].qtd is int) && (n <= 19 || l[19].qtd is int)
+        && (n <= 20 || l[20].qtd is int) && (n <= 21 || l[21].qtd is int)
+        && (n <= 22 || l[22].qtd is int) && (n <= 23 || l[23].qtd is int)
+        && (n <= 24 || l[24].qtd is int) && (n <= 25 || l[25].qtd is int)
+        && (n <= 26 || l[26].qtd is int) && (n <= 27 || l[27].qtd is int)
+        && (n <= 28 || l[28].qtd is int) && (n <= 29 || l[29].qtd is int)
+        && (n <= 30 || l[30].qtd is int) && (n <= 31 || l[31].qtd is int)
+        && (n <= 32 || l[32].qtd is int) && (n <= 33 || l[33].qtd is int)
+        && (n <= 34 || l[34].qtd is int) && (n <= 35 || l[35].qtd is int)
+        && (n <= 36 || l[36].qtd is int) && (n <= 37 || l[37].qtd is int)
+        && (n <= 38 || l[38].qtd is int) && (n <= 39 || l[39].qtd is int)
+        && (n <= 40 || l[40].qtd is int) && (n <= 41 || l[41].qtd is int)
+        && (n <= 42 || l[42].qtd is int) && (n <= 43 || l[43].qtd is int)
+        && (n <= 44 || l[44].qtd is int) && (n <= 45 || l[45].qtd is int)
+        && (n <= 46 || l[46].qtd is int) && (n <= 47 || l[47].qtd is int)
+        && (n <= 48 || l[48].qtd is int) && (n <= 49 || l[49].qtd is int);
+    }
     function pedidoValido(d) {
       return d.keys().hasOnly(['codigo', 'criadoEm', 'dia', 'uid', 'cliente', 'tipo', 'endereco',
                                'pagamento', 'troco', 'itens', 'subtotal', 'taxaEntrega', 'total', 'status'])
@@ -201,6 +239,7 @@ service cloud.firestore {
         && (!('pagamento' in d) || texto(d.pagamento, 40))
         && (!('troco' in d) || texto(d.troco, 20))
         && d.itens is list && d.itens.size() > 0 && d.itens.size() <= 50
+        && itensValidos(d.itens)
         && d.total is number && d.total >= 0 && d.total < 100000;
     }
 
@@ -263,6 +302,37 @@ service cloud.firestore {
     }
 
     // ----- Pedidos -----
+    // A quantidade de cada item é um número inteiro (o painel mostra esse valor). As regras não têm laço
+    // e param em 1000 expressões: por isso a lista vai escrita, até 50 itens, e só confere a quantidade
+    function itensValidosRs(l) {
+      let n = l.size();
+      return l[0].qtd is int
+        && (n <= 1 || l[1].qtd is int)
+        && (n <= 2 || l[2].qtd is int) && (n <= 3 || l[3].qtd is int)
+        && (n <= 4 || l[4].qtd is int) && (n <= 5 || l[5].qtd is int)
+        && (n <= 6 || l[6].qtd is int) && (n <= 7 || l[7].qtd is int)
+        && (n <= 8 || l[8].qtd is int) && (n <= 9 || l[9].qtd is int)
+        && (n <= 10 || l[10].qtd is int) && (n <= 11 || l[11].qtd is int)
+        && (n <= 12 || l[12].qtd is int) && (n <= 13 || l[13].qtd is int)
+        && (n <= 14 || l[14].qtd is int) && (n <= 15 || l[15].qtd is int)
+        && (n <= 16 || l[16].qtd is int) && (n <= 17 || l[17].qtd is int)
+        && (n <= 18 || l[18].qtd is int) && (n <= 19 || l[19].qtd is int)
+        && (n <= 20 || l[20].qtd is int) && (n <= 21 || l[21].qtd is int)
+        && (n <= 22 || l[22].qtd is int) && (n <= 23 || l[23].qtd is int)
+        && (n <= 24 || l[24].qtd is int) && (n <= 25 || l[25].qtd is int)
+        && (n <= 26 || l[26].qtd is int) && (n <= 27 || l[27].qtd is int)
+        && (n <= 28 || l[28].qtd is int) && (n <= 29 || l[29].qtd is int)
+        && (n <= 30 || l[30].qtd is int) && (n <= 31 || l[31].qtd is int)
+        && (n <= 32 || l[32].qtd is int) && (n <= 33 || l[33].qtd is int)
+        && (n <= 34 || l[34].qtd is int) && (n <= 35 || l[35].qtd is int)
+        && (n <= 36 || l[36].qtd is int) && (n <= 37 || l[37].qtd is int)
+        && (n <= 38 || l[38].qtd is int) && (n <= 39 || l[39].qtd is int)
+        && (n <= 40 || l[40].qtd is int) && (n <= 41 || l[41].qtd is int)
+        && (n <= 42 || l[42].qtd is int) && (n <= 43 || l[43].qtd is int)
+        && (n <= 44 || l[44].qtd is int) && (n <= 45 || l[45].qtd is int)
+        && (n <= 46 || l[46].qtd is int) && (n <= 47 || l[47].qtd is int)
+        && (n <= 48 || l[48].qtd is int) && (n <= 49 || l[49].qtd is int);
+    }
     function pedidoValidoRs(d) {
       return d.keys().hasOnly(['codigo', 'criadoEm', 'dia', 'uid', 'cliente', 'tipo', 'endereco',
                                'pagamento', 'troco', 'itens', 'subtotal', 'taxaEntrega', 'total', 'status'])
@@ -280,6 +350,7 @@ service cloud.firestore {
         && (!('pagamento' in d) || textoRs(d.pagamento, 40))
         && (!('troco' in d) || textoRs(d.troco, 20))
         && d.itens is list && d.itens.size() > 0 && d.itens.size() <= 50
+        && itensValidosRs(d.itens)
         && d.total is number && d.total >= 0 && d.total < 100000;
     }
 

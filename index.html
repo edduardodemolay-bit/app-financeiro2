@@ -1823,18 +1823,30 @@
         if (!sessao) return;
         const uid = sessao.fb.auth().currentUser.uid;
         const souEu = uidAlvo === uid;
-        if (!window.confirm(souEu ? 'Sair da gestão "' + esp.nome + '"?\n\nVocê deixa de ver os lançamentos dela. Para voltar, vai precisar de um código novo.' : 'Tirar ' + (nomeAlvo || 'esta pessoa') + ' da gestão "' + esp.nome + '"?')) return;
+        if (!window.confirm(souEu ? 'Sair da gestão "' + esp.nome + '"?\n\nVocê deixa de ver os lançamentos dela. Para voltar, vai precisar de um código novo.' : 'Tirar ' + (nomeAlvo || 'esta pessoa') + ' da gestão "' + esp.nome + '"?\n\nO código de convite muda junto, para a pessoa não entrar de novo com o antigo.')) return;
         try {
           const db = sessao.fb.firestore();
           const apagarCampo = sessao.fb.firestore.FieldValue.delete();
-          await db.collection('espacos').doc(esp.id).update({ ['membros.' + uidAlvo]: apagarCampo, ['nomes.' + uidAlvo]: apagarCampo });
+          const saida = { ['membros.' + uidAlvo]: apagarCampo, ['nomes.' + uidAlvo]: apagarCampo };
+          let codigo = '';
+          if (souEu) {
+            await db.collection('espacos').doc(esp.id).update(saida);
+          } else {
+            // Quem sai conhece o código atual: o dono tira a pessoa e troca o código de uma vez só, senão ela entraria de novo
+            codigo = gerarCodigoConvite();
+            const lote = db.batch();
+            lote.set(db.collection('convites').doc(codigo), { espaco: esp.id, nomeEspaco: esp.nome, nomeDono: nomeAutor, criadoPor: uid, ativo: true, criadoEm: new Date().toISOString() });
+            lote.update(db.collection('espacos').doc(esp.id), { ...saida, codigo });
+            await lote.commit();
+            if (esp.codigo) await db.collection('convites').doc(esp.codigo).delete().catch(() => {});
+          }
           if (souEu) {
             await db.collection('perfis').doc(uid).set({ espacos: sessao.fb.firestore.FieldValue.arrayRemove(esp.id) }, { merge: true });
             try { localStorage.removeItem(chaveCacheEspaco(esp.id)); } catch (e) {}
             if (espacoAtivoRef.current && espacoAtivoRef.current.id === esp.id) abrirEspaco(null);
           }
           await carregarEspacos();
-          exibirNotificacao(souEu ? 'Você saiu da gestão' : (nomeAlvo || 'A pessoa') + ' saiu da gestão');
+          exibirNotificacao(souEu ? 'Você saiu da gestão' : (nomeAlvo || 'A pessoa') + ' saiu da gestão. O código de convite mudou para ' + codigo);
         } catch (e) {
           console.error(e);
           exibirNotificacao('Não foi possível concluir. Tente de novo.');

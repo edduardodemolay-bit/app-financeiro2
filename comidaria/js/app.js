@@ -660,7 +660,7 @@
         return `<div class="meu-pedido">
           <div class="linha1"><b>#${esc(p.codigo)}</b><span class="st st-${esc(p.status)}">${esc(CM.STATUS_PEDIDO[p.status] || p.status)}</span></div>
           <div class="sub">${esc(quando)} · ${brl(Number(p.total) || 0)}${p.taxaEntrega == null && p.tipo === "entrega" ? " + entrega" : ""}</div>
-          <div class="sub">${(p.itens || []).map((i) => `${i.qtd}× ${esc(i.nome)}`).join(", ")}</div>
+          <div class="sub">${(p.itens || []).map((i) => `${Number(i.qtd) || 0}× ${esc(i.nome)}`).join(", ")}</div>
           <button class="link" type="button" data-repetir="${esc(p.id)}">Pedir de novo</button>
         </div>`;
       }).join("");

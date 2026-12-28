@@ -29,6 +29,11 @@ Este arquivo existe para que qualquer computador ou sessão do Claude saiba em q
 - Ele não é programador: explique em português simples.
 
 ## Histórico recente
+- **28/12:** correções da revisão de segurança (OWASP Top 10).
+  - **Gestão compartilhada:** ao tirar alguém, o app troca o código de convite junto (`tirarDaGestao`). Nas regras, só entra quem usa o código atual, criado pelo dono, e um convite não pode mais ser apontado para outra gestão.
+  - **Cardápios (Comidaria e R&S Pizzaria):** o painel não mostra mais nada do pedido sem filtrar, e as regras só aceitam item com a quantidade em número.
+  - **Ordem para publicar:** primeiro o site; depois colar `rspizzaria/firestore-eddfinanca.rules` (vale para o EddFinança e os dois cardápios) no console do Firebase.
+  - Teste: `testes/regras-seguranca.cjs` (emulador do Firestore, precisa de Java).
 - **30/11:** pedido do Eduardo: **recibos do gerador de orçamento da EDD Cortinas** (eddcortinas.com.br/orcamento.html, repositório `eddcortinas/eddcortinas.github.io`) entram no app. Ele escolheu o jeito sem servidor: um botão no gerador.
   - No gerador, aba Financeiro do painel (só o administrador), o botão **Enviar ao EddFinança** abre este app em outra aba com um pacote no endereço: `#gerador-edd=` + base64url de um JSON `{ app: "gerador-edd", v: 1, em, de, docs: [{ id, n, tp, c, tel, v, s, dt, pv, r: [{ id, p, v, d, f }], falta }] }`. Vão os recibos dos últimos 90 dias (`de`) e o que falta receber de cada pedido. Nada passa por servidor.
   - O app tira o pacote do endereço (fica na aba em `sessionStorage`, chave `@finapp_pacoteEdd`, até importar) e mostra o cartão **Recibos do gerador da EDD** com o resumo. Com **Importar**, os lançamentos ficam iguais aos do gerador: cada recibo vira receita em Vendas; o que falta receber vira conta em **Quem me deve** (`aConfirmar: true`, `devedor`, `telefone`), na data da previsão de entrega (ou na data do pedido).
